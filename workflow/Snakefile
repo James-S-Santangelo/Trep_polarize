@@ -87,9 +87,38 @@ def get_SCOs(wildcards):
     SCO, = glob_wildcards(os.path.join(ck_output, "{sco}.fasta"))
     return expand(f"{TREE_DIR}/buscos/trimal_alignments/{{sco}}.fasta", sco=SCO)
 
-rule trees_done:
+rule catfasta2phyml:
     input:
         get_SCOs
+    output:
+        f"{TREE_DIR}/buscos/all_scos_concatenated.fasta"
+    conda: "envs/tree.yaml"
+    threads: 2
+    log: f"{LOG_DIR}/catfasta2phyml/catfasta2phyml.log"
+    shell:
+        """
+        catfasta2phyml -f -c {input} > {output} 2> {log}
+        """
+
+rule run_iqtree:
+    input:
+        rules.catfasta2phyml.output 
+    output:
+        tree = f"{TREE_DIR}/iqtree/all_scos.treefile"
+    conda: "envs/tree.yaml"
+    threads: 2
+    log: f"{LOG_DIR}/iqtree/iqtree.log"
+    threads: 8
+    params:
+        prefix = f"{TREE_DIR}/iqtree/all_scos" 
+    shell:
+        """
+        iqtree -s {input} -nt {threads} --seqtype AA --prefix {params.prefix} &> {log}
+        """
+
+rule trees_done:
+    input:
+        rules.run_iqtree.output
     output:
         f"{TREE_DIR}/trees.done"
     shell:

@@ -8,3 +8,5 @@ dependencies:
   - biopython=1.81
   - mafft=7.520
   - trimal=1.4.1
+  - catfasta2phyml=1.2.0
+  - iqtree=2.2.5
