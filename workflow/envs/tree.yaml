@@ -6,3 +6,5 @@ dependencies:
   - python=3
   - jupyter=1.0.0
   - biopython=1.81
+  - mafft=7.520
+  - trimal=1.4.1

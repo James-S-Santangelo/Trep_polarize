@@ -56,10 +56,36 @@ checkpoint create_sco_fastas:
     notebook:
         "notebooks/create_sco_fastas.py.ipynb"
 
+rule run_mafft:
+    input:
+        f"{TREE_DIR}/buscos/sco_fastas/{{sco}}.fasta"
+    output:
+        f"{TREE_DIR}/buscos/mafft_alignments/{{sco}}.fasta"
+    conda: "envs/tree.yaml"
+    threads: 2
+    log: f"{LOG_DIR}/mafft/{{sco}}_mafft.log"
+    shell:
+        """
+        linsi --thread {threads} {input} > {output} 2> {log}
+        """
+        
+rule run_trimal:
+    input:
+        f"{TREE_DIR}/buscos/mafft_alignments/{{sco}}.fasta"
+    output:
+        f"{TREE_DIR}/buscos/trimal_alignments/{{sco}}.fasta"
+    conda: "envs/tree.yaml"
+    threads: 2
+    log: f"{LOG_DIR}/trimal/{{sco}}_trimal.log"
+    shell:
+        """
+        trimal -in {input} -out {output} -automated1 2> {log}
+        """
+
 def get_SCOs(wildcards):
     ck_output = checkpoints.create_sco_fastas.get(**wildcards).output[0]
     SCO, = glob_wildcards(os.path.join(ck_output, "{sco}.fasta"))
-    return expand(os.path.join(ck_output, "{sco}.fasta"), sco=SCO)
+    return expand(f"{TREE_DIR}/buscos/trimal_alignments/{{sco}}.fasta", sco=SCO)
 
 rule trees_done:
     input:
