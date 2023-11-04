@@ -1,0 +1,54 @@
+from snakemake.utils import min_version
+
+min_version("7.21.0")
+configfile: "../config/hpcnode.yaml" 
+
+# Output paths
+TREE_DIR = f"{config['results_prefix']}/species_tree" 
+LOG_DIR = f"{config['log_prefix']}" 
+
+# Wildcards and variables
+REFS = ["TrepO", "TrepP", "Tprat", "Tsub", "Tfrag"]
+
+# Rules
+rule all:
+    input:
+        f"{TREE_DIR}/trees.done"
+        
+rule download_embryophyta_db:
+    output:
+        directory(f"{TREE_DIR}/buscos/embryophyta_db")
+    log: f"{LOG_DIR}/compleasm/download_embryophyta.log"
+    conda: "envs/tree.yaml"
+    shell:
+        """
+        compleasm download -L {output} embryophyta &> {log}
+        """
+    
+rule run_compleasm:
+    input:
+        fasta = lambda w: config["genomes"][w.ref],
+        db = rules.download_embryophyta_db.output
+    output:
+        directory(f"{TREE_DIR}/buscos/{{ref}}")
+    log: f"{LOG_DIR}/compleasm/{{ref}}_compleasm.log"
+    conda: "envs/tree.yaml"
+    threads: 8
+    shell:
+        """
+        compleasm run -a {input.fasta} \
+            -L {input.db} \
+            -t {threads} \
+            -o {output} \
+            -l embryophyta &> {log}
+        """
+
+rule trees_done:
+    input:
+        expand(rules.run_compleasm.output, ref=REFS)
+    output:
+        f"{TREE_DIR}/trees.done"
+    shell:
+        """
+        touch {output}
+        """
