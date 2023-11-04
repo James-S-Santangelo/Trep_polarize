@@ -3,3 +3,6 @@ channels:
   - bioconda
 dependencies:
   - compleasm=0.2.2
+  - python=3
+  - jupyter=1.0.0
+  - biopython=1.81

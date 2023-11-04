@@ -45,9 +45,25 @@ rule run_compleasm:
             -l embryophyta &> {log}
         """
 
+checkpoint create_sco_fastas:
+    input:
+        fastas = expand(rules.run_compleasm.output, ref=REFS)
+    output:
+        directory(f"{TREE_DIR}/buscos/sco_fastas")
+    conda: "envs/tree.yaml"
+    params:
+        refs = REFS
+    notebook:
+        "notebooks/create_sco_fastas.py.ipynb"
+
+def get_SCOs(wildcards):
+    ck_output = checkpoints.create_sco_fastas.get(**wildcards).output[0]
+    SCO, = glob_wildcards(os.path.join(ck_output, "{sco}.fasta"))
+    return expand(os.path.join(ck_output, "{sco}.fasta"), sco=SCO)
+
 rule trees_done:
     input:
-        expand(rules.run_compleasm.output, ref=REFS)
+        get_SCOs
     output:
         f"{TREE_DIR}/trees.done"
     shell:
