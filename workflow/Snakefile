@@ -30,16 +30,18 @@ rule run_compleasm:
         fasta = lambda w: config["genomes"][w.ref],
         db = rules.download_embryophyta_db.output
     output:
-        directory(f"{TREE_DIR}/buscos/{{ref}}")
+        f"{TREE_DIR}/buscos/{{ref}}/embryophyta_odb10/gene_marker.fasta"
     log: f"{LOG_DIR}/compleasm/{{ref}}_compleasm.log"
     conda: "envs/tree.yaml"
     threads: 8
+    params:
+        outdir = f"{TREE_DIR}/buscos/{{ref}}"
     shell:
         """
         compleasm run -a {input.fasta} \
             -L {input.db} \
             -t {threads} \
-            -o {output} \
+            -o {params.outdir} \
             -l embryophyta &> {log}
         """
 
