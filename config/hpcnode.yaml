@@ -2,7 +2,6 @@ genomes:
   TrepO: /research/references/trifolium/repens/UTM_Trep_v1.0/UTM_Trep_v1.0_Occidentale.fasta
   TrepP: /research/references/trifolium/repens/UTM_Trep_v1.0/UTM_Trep_v1.0_Pallescens.fasta 
   Tprat: /research/references/trifolium/pratense/GCF_020283565.1/GCF_020283565.1_ARS_RC_1.1_genomic.fna
-  Tsub: /research/references/trifolium/subterraneum/GCA_951799995.1/GCA_951799995.1_drTriSubt1.1_genomic.fna
   Tfrag: /research/references/trifolium/fragiferum/GCA_954870985.1/GCA_954870985.1_drTriFrag1.1_genomic.fna
 
 results_prefix: /research/projects/trifolium/Trep_polarize/results

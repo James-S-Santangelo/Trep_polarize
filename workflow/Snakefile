@@ -8,7 +8,7 @@ TREE_DIR = f"{config['results_prefix']}/species_tree"
 LOG_DIR = f"{config['log_prefix']}" 
 
 # Wildcards and variables
-REFS = ["TrepO", "TrepP", "Tprat", "Tsub", "Tfrag"]
+REFS = ["TrepO", "TrepP", "Tprat", "Tfrag"]
 
 # Rules
 rule all:
@@ -100,17 +100,26 @@ rule catfasta2phyml:
         catfasta2phyml -f -c {input} > {output} 2> {log}
         """
 
+rule split_tree_input_by_subgenome:
+    input:
+        rules.catfasta2phyml.output
+    output:
+        f"{TREE_DIR}/buscos/all_scos_concatenated_{{sg}}Removed.fasta"
+    conda: "envs/tree.yaml"
+    script:
+        "scripts/python/split_tree_input_by_subgenome.py"
+
 rule run_iqtree:
     input:
-        rules.catfasta2phyml.output 
+        rules.split_tree_input_by_subgenome.output 
     output:
-        tree = f"{TREE_DIR}/iqtree/all_scos.treefile"
+        tree = f"{TREE_DIR}/iqtree/all_scos_{{sg}}Removed.treefile"
     conda: "envs/tree.yaml"
     threads: 2
-    log: f"{LOG_DIR}/iqtree/iqtree.log"
+    log: f"{LOG_DIR}/iqtree/iqtree_{{sg}}Removed.log"
     threads: 8
     params:
-        prefix = f"{TREE_DIR}/iqtree/all_scos" 
+        prefix = f"{TREE_DIR}/iqtree/all_scos_{{sg}}Removed" 
     shell:
         """
         iqtree -s {input} -nt {threads} --seqtype AA --prefix {params.prefix} &> {log}
@@ -118,7 +127,7 @@ rule run_iqtree:
 
 rule trees_done:
     input:
-        rules.run_iqtree.output
+        expand(rules.run_iqtree.output, sg=["TrepO", "TrepP"])
     output:
         f"{TREE_DIR}/trees.done"
     shell:
