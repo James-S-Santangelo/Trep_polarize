@@ -37,9 +37,34 @@ rule run_cactus:
             {params.job_store} {input} {output}
         """
 
+rule cactus_hal2maf:
+    input:
+        rules.run_cactus.output
+    output:
+        f"{CACTUS_DIR}/{{sg}}_removed/cactus_{{sg}}Removed.maf"
+    log: f"{LOG_DIR}/cactus/cactus_hal2maf_{{sg}}Removed.log"
+    singularity: "docker://quay.io/comparative-genomics-toolkit/cactus:v2.6.11" 
+    threads: 16
+    params:
+        job_store = f"{CACTUS_DIR}/{{sg}}_removed/js",
+        refGenome = lambda w: "TrepO" if w.sg == "TrepP" else "TrepP"
+    shell:
+        """
+        cactus-hal2maf \
+            --batchParallelHal2maf {threads} \
+            --batchParallelTaf {threads} \
+            --logFile {log} \
+            --refGenome {params.refGenome} \
+            --noAncestors \
+            --filterGapCausingDupes \
+            --chunkSize 1000000 \
+            {params.job_store} {input} {output}
+        """
+
+
 rule cactus_done:
     input:
-        expand(f"{CACTUS_DIR}/{{sg}}_removed/cactus_{{sg}}Removed.hal", sg=["TrepO", "TrepP"])
+        expand(rules.cactus_hal2maf.output, sg=["TrepO", "TrepP"])
     output:
         "test.txt"
     shell:
