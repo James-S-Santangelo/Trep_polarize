@@ -1,0 +1,48 @@
+rule generate_cactus_seq_file:
+    input:
+        tree = rules.run_iqtree.output,
+        phyml_fasta = rules.split_tree_input_by_subgenome.output
+    output:
+        f"{CACTUS_DIR}/{{sg}}_removed/seq_file_{{sg}}Removed.txt"
+    run:
+        tree = open(input["tree"][0], "r").readlines()[0].strip()
+        refs = []
+        with open(input["phyml_fasta"][0], "r") as fin:
+            lines = fin.readlines()
+            for l in lines:
+                if l.startswith(">"):
+                    sl = l[1:].strip()
+                    refs.append(sl)
+        with open(output[0], "w") as fout:
+            fout.write(f"{tree}\n")
+            for ref in refs:
+                fout.write(f"{ref}\t{config['genomes'][ref]}\n")
+
+rule run_cactus:
+    input:
+        rules.generate_cactus_seq_file.output 
+    output:
+        f"{CACTUS_DIR}/{{sg}}_removed/cactus_{{sg}}Removed.hal"
+    log: f"{LOG_DIR}/cactus/cactus_{{sg}}Removed.log"
+    singularity: "docker://quay.io/comparative-genomics-toolkit/cactus:v2.6.11" 
+    threads: 24
+    params:
+        job_store = f"{CACTUS_DIR}/{{sg}}_removed/js"
+    shell:
+        """
+        cactus \
+            --lastzCores {threads} \
+            --consCores {threads} \
+            --logFile {log} \
+            {params.job_store} {input} {output}
+        """
+
+rule cactus_done:
+    input:
+        expand(f"{CACTUS_DIR}/{{sg}}_removed/cactus_{{sg}}Removed.hal", sg=["TrepO", "TrepP"])
+    output:
+        "test.txt"
+    shell:
+        """
+        touch {output}
+        """
