@@ -56,6 +56,7 @@ rule cactus_hal2maf:
             --logFile {log} \
             --refGenome {params.refGenome} \
             --noAncestors \
+            --dupeMode single \
             --filterGapCausingDupes \
             --chunkSize 1000000 \
             {params.job_store} {input} {output}
