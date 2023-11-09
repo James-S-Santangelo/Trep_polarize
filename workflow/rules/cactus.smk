@@ -62,10 +62,20 @@ rule cactus_hal2maf:
             {params.job_store} {input} {output}
         """
 
+rule get_nucl_from_cactus_alignments:
+    input:
+        maf = rules.cactus_hal2maf.output
+    output:
+        nucl_df = f"{CACTUS_DIR}/{{sg}}_removed/cactus_{{sg}}Removed_nucleotides.txt", 
+        self_df = f"{CACTUS_DIR}/{{sg}}_removed/cactus_{{sg}}Removed_blocks_with_self_alignments.txt", 
+        dups_df = f"{CACTUS_DIR}/{{sg}}_removed/cactus_{{sg}}Removed_blocks_with_dup_alignments.txt", 
+    conda: "../envs/biopython.yaml"
+    script:
+        "../scripts/python/get_nucl_from_cactus_alignments.py"
 
 rule cactus_done:
     input:
-        expand(rules.cactus_hal2maf.output, sg=["TrepO", "TrepP"])
+        expand(rules.get_nucl_from_cactus_alignments.output, sg=["TrepO", "TrepP"])
     output:
         "test.txt"
     shell:
