@@ -3,6 +3,9 @@ channels:
   - bioconda
 dependencies:
   - python=3
+  - r-base
+  - r-tidyverse
+  - r-irkernel
   - jupyter
   - cyvcf2
   - est-sfs=2.04
