@@ -28,10 +28,34 @@ rule join_allele_counts_and_cactus_nucleotides:
     notebook:
         "../notebooks/join_allele_counts_and_cactus_nucleotides.r.ipynb"
 
+rule concat_chromosomal_ac_nucl_files:
+    input:
+        expand(rules.join_allele_counts_and_cactus_nucleotides.output, chrom=ALL_CHROMS)
+    output:
+        f"{EST_SFS_DIR}/ac_nucl.txt"
+    shell:
+        """
+        awk 'NR == 1 || FNR > 1' {input} > {output}
+        """
+        
+rule write_est_sfs_input_files:
+    input:
+        rules.concat_chromosomal_ac_nucl_files.output
+    output:
+        data = f"{EST_SFS_DIR}/data_file.txt",
+        config = f"{EST_SFS_DIR}/config_file.txt",
+        seed = f"{EST_SFS_DIR}/seed.txt"
+    conda: "../envs/est_sfs.yaml"
+    params:
+        n_outgroup = 2,
+        model = 2,
+        nrandom = 10
+    notebook:
+        "../notebooks/write_est_sfs_input_file.py.ipynb"
 
 rule est_sfs_done:
     input:
-        expand(rules.join_allele_counts_and_cactus_nucleotides.output, chrom=ALL_CHROMS)
+        rules.write_est_sfs_input_files.output
     output:
         f"{EST_SFS_DIR}/est_sfs.done"
     shell:
