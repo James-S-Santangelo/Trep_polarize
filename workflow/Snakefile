@@ -6,16 +6,22 @@ configfile: "../config/hpcnode.yaml"
 # Output paths
 TREE_DIR = f"{config['results_prefix']}/species_tree" 
 CACTUS_DIR = f"{config['results_prefix']}/cactus" 
+EST_SFS_DIR = f"{config['results_prefix']}/est_sfs" 
 LOG_DIR = f"{config['log_prefix']}" 
 
 # Wildcards and variables
 REFS = ["TrepO", "TrepP", "Tprat", "Tfrag"]
+OCC_CHROMS = [f"Chr{n:02d}_Occ" for n in range(1, 9)]
+PALL_CHROMS = [f"Chr{n:02d}_Pall" for n in range(1, 9)]
+ALL_CHROMS = OCC_CHROMS + PALL_CHROMS
 
 # Rules
 rule all:
     input:
         f"{TREE_DIR}/trees.done",
-        "test.txt"
+        f"{CACTUS_DIR}/cactus.done",
+        f"{EST_SFS_DIR}/est_sfs.done"
        
 include: "rules/species_tree.smk"
 include: "rules/cactus.smk"
+include: "rules/est_sfs.smk"

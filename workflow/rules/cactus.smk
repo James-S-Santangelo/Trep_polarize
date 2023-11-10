@@ -66,18 +66,39 @@ rule get_nucl_from_cactus_alignments:
     input:
         maf = rules.cactus_hal2maf.output
     output:
-        nucl_df = f"{CACTUS_DIR}/{{sg}}_removed/cactus_{{sg}}Removed_nucleotides.txt", 
+        nucl_df = temp(f"{CACTUS_DIR}/{{sg}}_removed/cactus_{{sg}}Removed_nucleotides.txt"), 
         self_df = f"{CACTUS_DIR}/{{sg}}_removed/cactus_{{sg}}Removed_blocks_with_self_alignments.txt", 
         dups_df = f"{CACTUS_DIR}/{{sg}}_removed/cactus_{{sg}}Removed_blocks_with_dup_alignments.txt", 
     conda: "../envs/biopython.yaml"
     script:
         "../scripts/python/get_nucl_from_cactus_alignments.py"
 
-rule cactus_done:
+rule concat_cactus_nucleotides:
     input:
         expand(rules.get_nucl_from_cactus_alignments.output, sg=["TrepO", "TrepP"])
     output:
-        "test.txt"
+        temp(f"{CACTUS_DIR}/cactus_nucleotides.txt")
+    shell:
+        """
+        awk 'NR == 1 || FNR > 1' {input} > {output}
+        """
+
+rule split_cactus_nucl_by_chrom:
+    input:
+        rules.concat_cactus_nucleotides.output
+    output:
+        f"{CACTUS_DIR}/cactus_nucleotides/{{chrom}}_cactus_nucleotides.txt"
+    shell:
+        """
+        head -n1 {input} > {output}
+        grep {wildcards.chrom} {input} >> {output}
+        """
+
+rule cactus_done:
+    input:
+        expand(rules.split_cactus_nucl_by_chrom.output, chrom=ALL_CHROMS)
+    output:
+        f"{CACTUS_DIR}/cactus.done"
     shell:
         """
         touch {output}

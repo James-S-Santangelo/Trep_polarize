@@ -1,0 +1,9 @@
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3
+  - jupyter
+  - cyvcf2
+  - est-sfs=2.04
+  - tqdm
