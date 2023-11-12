@@ -41,7 +41,6 @@ for blk in tqdm(blocks):
 
         for i in range(1, num_alns):
             sp = blk[i][1].split(".")[0]
-            sps.append(sp)
             seq = blk[i][6]
             nucl_dict[sp] = [nuc for i, nuc in enumerate(seq) if ref_seq[i] != "-"]
 

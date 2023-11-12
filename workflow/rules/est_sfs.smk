@@ -28,23 +28,13 @@ rule join_allele_counts_and_cactus_nucleotides:
     notebook:
         "../notebooks/join_allele_counts_and_cactus_nucleotides.r.ipynb"
 
-rule concat_chromosomal_ac_nucl_files:
-    input:
-        expand(rules.join_allele_counts_and_cactus_nucleotides.output, chrom=ALL_CHROMS)
-    output:
-        f"{EST_SFS_DIR}/ac_nucl.txt"
-    shell:
-        """
-        awk 'NR == 1 || FNR > 1' {input} > {output}
-        """
-        
 rule write_est_sfs_input_files:
     input:
-        rules.concat_chromosomal_ac_nucl_files.output
+        rules.join_allele_counts_and_cactus_nucleotides.output
     output:
-        data = f"{EST_SFS_DIR}/data_file.txt",
-        config = f"{EST_SFS_DIR}/config_file.txt",
-        seed = f"{EST_SFS_DIR}/seed.txt"
+        data = f"{EST_SFS_DIR}/input_files/{{chrom}}_data_file.txt",
+        config = f"{EST_SFS_DIR}/input_files/{{chrom}}_config_file.txt",
+        seed = f"{EST_SFS_DIR}/input_files/{{chrom}}_seed.txt"
     conda: "../envs/est_sfs.yaml"
     params:
         n_outgroup = 2,
@@ -53,9 +43,25 @@ rule write_est_sfs_input_files:
     notebook:
         "../notebooks/write_est_sfs_input_file.py.ipynb"
 
+rule run_est_sfs:
+    input:
+        seed = rules.write_est_sfs_input_files.output.seed,
+        config = rules.write_est_sfs_input_files.output.config,
+        data = rules.write_est_sfs_input_files.output.data
+    output:
+        sfs = f"{EST_SFS_DIR}/output_files/{{chrom}}_output.sfs",
+        pval = f"{EST_SFS_DIR}/output_files/{{chrom}}_output.pvals"
+    log: f"{LOG_DIR}/est_sfs/{{chrom}}_est_sfs.log"
+    conda: "../envs/est_sfs.yaml"
+    shell:
+        """
+        est-sfs {input.config} {input.data} {input.seed} \
+            {output.sfs} {output.pval} verbose &> {log}
+        """
+
 rule est_sfs_done:
     input:
-        rules.write_est_sfs_input_files.output
+        expand(rules.run_est_sfs.output, chrom=ALL_CHROMS)
     output:
         f"{EST_SFS_DIR}/est_sfs.done"
     shell:
