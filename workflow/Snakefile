@@ -7,6 +7,7 @@ configfile: "../config/hpcnode.yaml"
 TREE_DIR = f"{config['results_prefix']}/species_tree" 
 CACTUS_DIR = f"{config['results_prefix']}/cactus" 
 EST_SFS_DIR = f"{config['results_prefix']}/est_sfs" 
+ANCESTRAL_DIR = f"{config['results_prefix']}/ancestral_alleles" 
 LOG_DIR = f"{config['log_prefix']}" 
 
 # Wildcards and variables

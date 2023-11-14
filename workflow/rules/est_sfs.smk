@@ -59,9 +59,22 @@ rule run_est_sfs:
             {output.sfs} {output.pval} verbose &> {log}
         """
 
+rule write_inferred_ancestral_alleles:
+    input:
+        pval = rules.run_est_sfs.output.pval,
+        alleles = rules.join_allele_counts_and_cactus_nucleotides.output
+    output:
+        polar = f"{ANCESTRAL_DIR}/polarized/{{chrom}}_ancestral_alleles.txt",
+        unclear = f"{ANCESTRAL_DIR}/unpolarized/{{chrom}}_ancestral_alleles_unclear.txt", 
+    conda: "../envs/est_sfs.yaml"
+    params:
+        cutoff = 0.90
+    notebook:
+        "../notebooks/write_inferred_ancestral_alleles.r.ipynb"
+
 rule est_sfs_done:
     input:
-        expand(rules.run_est_sfs.output, chrom=ALL_CHROMS)
+        expand(rules.write_inferred_ancestral_alleles.output, chrom=ALL_CHROMS)
     output:
         f"{EST_SFS_DIR}/est_sfs.done"
     shell:
