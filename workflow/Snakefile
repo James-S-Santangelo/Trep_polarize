@@ -1,28 +1,182 @@
+import os
+import re
+import sys
+import pandas as pd
 from snakemake.utils import min_version
 
-min_version("7.21.0")
-configfile: "../config/hpcnode.yaml" 
+min_version("9.27.2")
 
-# Output paths
-TREE_DIR = f"{config['results_prefix']}/species_tree" 
-CACTUS_DIR = f"{config['results_prefix']}/cactus" 
-EST_SFS_DIR = f"{config['results_prefix']}/est_sfs" 
-ANCESTRAL_DIR = f"{config['results_prefix']}/ancestral_alleles" 
-LOG_DIR = f"{config['log_prefix']}" 
+if not config:
+    raise ValueError(
+        "No config loaded. Run from workflow/ with --configfile ../config/server.yaml "
+        "(run_snakemake.sh does this)."
+    )
 
-# Wildcards and variables
-REFS = ["TrepO", "TrepP", "Tprat", "Tfrag"]
-OCC_CHROMS = [f"Chr{n:02d}_Occ" for n in range(1, 9)]
-PALL_CHROMS = [f"Chr{n:02d}_Pall" for n in range(1, 9)]
-ALL_CHROMS = OCC_CHROMS + PALL_CHROMS
 
-# Rules
+include: "rules/common.smk"
+
+
+###################
+### INPUT FILES ###
+###################
+
+chrom_table = pd.read_table(
+    config["chromosomes_file"], sep="\t", dtype=str, keep_default_na=False
+)
+_missing_cols = {"chrom", "name", "subgenome"} - set(chrom_table.columns)
+if _missing_cols:
+    raise ValueError(f"{config['chromosomes_file']} lacks columns {_missing_cols}")
+if chrom_table["chrom"].duplicated().any():
+    raise ValueError(
+        f"Duplicated chromosomes in {config['chromosomes_file']}: "
+        f"{chrom_table.loc[chrom_table['chrom'].duplicated(), 'chrom'].tolist()}"
+    )
+
+FOCAL_OF = dict(config["subgenomes"])  # subgenome -> genome name
+FOCAL = set(FOCAL_OF.values())
+_bad_sg = set(chrom_table["subgenome"]) - set(FOCAL_OF)
+if _bad_sg:
+    raise ValueError(
+        f"Subgenomes {_bad_sg} in chromosomes_file not in config subgenomes"
+    )
+
+REF_LENGTHS = read_fai(f"{config['reference']}.fai")
+_absent = [c for c in chrom_table["chrom"] if c not in REF_LENGTHS]
+if _absent:
+    raise ValueError(f"Chromosomes not in {config['reference']}.fai: {_absent}")
+
+ASSEMBLIES = dict(config["assemblies"])
+READ_OUTGROUPS = dict(config.get("read_outgroups") or {})
+OUTGROUP_SETS = dict(config["outgroup_sets"])
+
+for g in list(FOCAL) + list(ASSEMBLIES) + list(READ_OUTGROUPS):
+    check_genome_name(g, "genome names")
+_clash = (set(ASSEMBLIES) & set(READ_OUTGROUPS)) | (
+    FOCAL & (set(ASSEMBLIES) | set(READ_OUTGROUPS))
+)
+if _clash:
+    raise ValueError(f"Genome names used twice: {_clash}")
+for og, d in READ_OUTGROUPS.items():
+    if d["subgenome"] not in FOCAL_OF:
+        raise ValueError(f"read_outgroups.{og}.subgenome '{d['subgenome']}' unknown")
+    for b in d["bams"]:
+        if not os.path.exists(b) or not (
+            os.path.exists(f"{b}.bai") or os.path.exists(f"{b[:-4]}.bai")
+        ):
+            raise ValueError(f"read_outgroups.{og}: BAM or its index missing: {b}")
+
+for oset, per_sg in OUTGROUP_SETS.items():
+    if not re.match(r"^[A-Za-z0-9_]+$", oset):
+        raise ValueError(f"outgroup set name '{oset}': letters/digits/underscore only")
+    if set(per_sg) != set(FOCAL_OF):
+        raise ValueError(f"outgroup_sets.{oset} must list exactly {sorted(FOCAL_OF)}")
+    for sg, ogs in per_sg.items():
+        if not 1 <= len(ogs) <= 3 or len(set(ogs)) != len(ogs):
+            raise ValueError(f"outgroup_sets.{oset}.{sg}: 1-3 distinct outgroups")
+        for og in ogs:
+            if og not in ASSEMBLIES and og not in READ_OUTGROUPS:
+                raise ValueError(f"outgroup_sets.{oset}.{sg}: unknown genome '{og}'")
+            if og in READ_OUTGROUPS and READ_OUTGROUPS[og]["subgenome"] != sg:
+                raise ValueError(
+                    f"outgroup_sets.{oset}.{sg}: {og} is called only on "
+                    f"{READ_OUTGROUPS[og]['subgenome']} chromosomes"
+                )
+
+EST = config["est_sfs"]
+if EST["n_copies"] < 2:
+    raise ValueError("est_sfs.n_copies must be >= 2")
+if not 0 < EST["mono_fraction"] <= 1:
+    raise ValueError("est_sfs.mono_fraction must be in (0, 1]")
+if not 0.5 < config["p_cutoff"] <= 1:
+    raise ValueError("p_cutoff must be in (0.5, 1]")
+
+#################
+### VARIABLES ###
+#################
+
+RESULTS = config["results_prefix"]
+LOGS = config["log_prefix"]
+BENCH = f"{RESULTS}/benchmarks"
+GENOMES_DIR = f"{RESULTS}/genomes"
+TREE_DIR = f"{RESULTS}/species_tree"
+CACTUS_DIR = f"{RESULTS}/cactus"
+SITES_DIR = f"{RESULTS}/sites"
+OUTGROUP_DIR = f"{RESULTS}/outgroup_bases"
+EST_DIR = f"{RESULTS}/est_sfs"
+ANC_DIR = f"{RESULTS}/ancestral_alleles"
+SUMMARY_DIR = f"{RESULTS}/summary"
+
+CHROMOSOMES = chrom_table["chrom"].tolist()
+SUBGENOME = dict(zip(chrom_table["chrom"], chrom_table["subgenome"]))
+CHROMS_OF = {sg: [c for c in CHROMOSOMES if SUBGENOME[c] == sg] for sg in FOCAL_OF}
+CHUNKS = {c: chunk_ids(REF_LENGTHS[c], EST["chunk_size"]) for c in CHROMOSOMES}
+TREE_GENOMES = sorted(FOCAL) + sorted(ASSEMBLIES)
+OSETS = list(OUTGROUP_SETS)
+
+# Panel samples (from the first chromosome's VCF header) and their mosdepth
+# quantize BEDs, found once here.
+PANEL_SAMPLES = vcf_samples(config["panel_snp_vcf"].format(chrom=CHROMOSOMES[0]))
+MOSDEPTH_BEDS = find_files(
+    config["mosdepth_root"],
+    config["mosdepth_suffix"],
+    PANEL_SAMPLES,
+    config.get("mosdepth_exclude_dirs", []),
+)
+_noidx = [p for p in MOSDEPTH_BEDS.values() if not os.path.exists(f"{p}.csi")]
+if _noidx:
+    raise ValueError(f"mosdepth BEDs without .csi index: {_noidx[:10]}")
+
+print(
+    f"Chromosomes: {len(CHROMOSOMES)} ({', '.join(f'{k}: {len(v)}' for k, v in CHROMS_OF.items())}); "
+    f"est-sfs chunks: {sum(len(v) for v in CHUNKS.values())}; "
+    f"panel samples: {len(PANEL_SAMPLES)}; tree genomes: {len(TREE_GENOMES)}; "
+    f"outgroup sets: {OSETS}",
+    file=sys.stderr,
+)
+
+
+wildcard_constraints:
+    chrom="|".join(re.escape(c) for c in CHROMOSOMES),
+    sg="|".join(re.escape(s) for s in FOCAL_OF),
+    genome="|".join(re.escape(g) for g in TREE_GENOMES),
+    read_og="|".join(re.escape(g) for g in READ_OUTGROUPS) or "NO_READ_OUTGROUPS",
+    oset="|".join(re.escape(o) for o in OSETS),
+    chunk=r"\d+",
+
+
+################
+### PIPELINE ###
+################
+
+
+localrules:
+    write_seqfile,
+    check_outgroup_order,
+    concat_ancestral_calls,
+
+
+# Final targets requested directly (no .done sentinels): a new outgroup set
+# or chromosome becomes a new target without --forcerun.
 rule all:
     input:
-        f"{TREE_DIR}/trees.done",
-        f"{CACTUS_DIR}/cactus.done",
-        f"{EST_SFS_DIR}/est_sfs.done"
-       
+        expand(
+            f"{ANC_DIR}/{{oset}}/{{chrom}}_ancestral.vcf.gz",
+            oset=OSETS,
+            chrom=CHROMOSOMES,
+        ),
+        expand(
+            f"{ANC_DIR}/{{oset}}/{{chrom}}_ancestral.tsv.gz",
+            oset=OSETS,
+            chrom=CHROMOSOMES,
+        ),
+        f"{SUMMARY_DIR}/polarization_summary.pdf",
+        f"{SUMMARY_DIR}/polarization_summary.tsv",
+
+
+include: "rules/genomes.smk"
 include: "rules/species_tree.smk"
 include: "rules/cactus.smk"
+include: "rules/sites.smk"
+include: "rules/outgroups.smk"
 include: "rules/est_sfs.smk"
+include: "rules/summary.smk"

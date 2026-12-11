@@ -1,0 +1,18 @@
+# Local execution on the lab server (no scheduler):
+#   ./run_snakemake.sh            (from workflow/)
+# cores/mem caps keep the run within a fair share of the shared server; the
+# Cactus job alone requests config cactus.threads cores and cactus.mem_mb.
+cores: 48
+resources:
+  - mem_mb=400000
+default-resources:
+  - mem_mb=4000
+  - runtime=60
+keep-going: True
+rerun-incomplete: True
+printshellcmds: False
+software-deployment-method: [conda, apptainer]   # apptainer: Cactus image
+# Bind the data trees so the Cactus container sees the genomes and results. EDIT
+apptainer-args: "--bind /research,/scratch"
+conda-cleanup-pkgs: cache
+rerun-triggers: mtime

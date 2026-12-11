@@ -1,120 +1,192 @@
-rule download_embryophyta_db:
+# Guide tree for Cactus and the reference for checking outgroup order:
+# BUSCOs complete and single-copy in every genome (compleasm), each aligned
+# (MAFFT L-INS-i) and trimmed (trimAl -automated1), then one IQ-TREE run on
+# all of them as a supermatrix. The T. repens subgenomes are separate tips,
+# so their BUSCOs are single-copy despite the tetraploid genome. Branch
+# lengths are amino-acid substitutions/site (shorter than neutral divergence;
+# Cactus uses them only as a guide). All SCO alignments are done in one job
+# (no checkpoint: there are ~1-2k small alignments).
+
+TREE = config["tree"]
+LINEAGE = f"{TREE['lineage']}_{TREE['odb']}"
+
+
+rule compleasm_download:
     output:
-        directory(f"{TREE_DIR}/buscos/embryophyta_db")
-    log: f"{LOG_DIR}/compleasm/download_embryophyta.log"
-    conda: "../envs/tree.yaml"
-    shell:
-        """
-        compleasm download -L {output} embryophyta &> {log}
-        """
-    
-rule run_compleasm:
-    input:
-        fasta = lambda w: config["genomes"][w.ref],
-        db = rules.download_embryophyta_db.output
-    output:
-        f"{TREE_DIR}/buscos/{{ref}}/embryophyta_odb10/gene_marker.fasta"
-    log: f"{LOG_DIR}/compleasm/{{ref}}_compleasm.log"
-    conda: "../envs/tree.yaml"
-    threads: 8
+        directory(f"{TREE_DIR}/busco_lineages/{LINEAGE}"),
+    log:
+        f"{LOGS}/compleasm_download/{LINEAGE}.log",
+    conda:
+        "../envs/tree.yaml"
     params:
-        outdir = f"{TREE_DIR}/buscos/{{ref}}"
+        lib=lambda w, output: os.path.dirname(output[0]),
+        lineage=TREE["lineage"],
+        odb=TREE["odb"],
     shell:
         """
-        compleasm run -a {input.fasta} \
-            -L {input.db} \
-            -t {threads} \
-            -o {params.outdir} \
-            -l embryophyta &> {log}
+        compleasm download -L {params.lib} --odb {params.odb} {params.lineage} &>{log}
         """
 
-checkpoint create_sco_fastas:
+
+rule compleasm_run:
     input:
-        fastas = expand(rules.run_compleasm.output, ref=REFS)
+        fasta=genome_fasta,
+        lib=rules.compleasm_download.output,
     output:
-        directory(f"{TREE_DIR}/buscos/sco_fastas")
-    conda: "../envs/tree.yaml"
+        markers=f"{TREE_DIR}/compleasm/{{genome}}/{LINEAGE}/gene_marker.fasta",
+        summary=f"{TREE_DIR}/compleasm/{{genome}}/summary.txt",
+    log:
+        f"{LOGS}/compleasm_run/{{genome}}.log",
+    benchmark:
+        f"{BENCH}/compleasm_run/{{genome}}.tsv"
+    conda:
+        "../envs/tree.yaml"
+    threads: TREE["compleasm_threads"]
+    resources:
+        mem_mb=lambda w, attempt: attempt * TREE["compleasm_mem_mb"],
+        runtime=lambda w, attempt: attempt * TREE["compleasm_runtime_min"],
     params:
-        refs = REFS
-    notebook:
-        "notebooks/create_sco_fastas.py.ipynb"
-
-rule run_mafft:
-    input:
-        f"{TREE_DIR}/buscos/sco_fastas/{{sco}}.fasta"
-    output:
-        f"{TREE_DIR}/buscos/mafft_alignments/{{sco}}.fasta"
-    conda: "../envs/tree.yaml"
-    threads: 2
-    log: f"{LOG_DIR}/mafft/{{sco}}_mafft.log"
+        outdir=lambda w, output: os.path.dirname(output.summary),
+        lib=lambda w, input: os.path.dirname(input.lib),
+        lineage=TREE["lineage"],
+        odb=TREE["odb"],
     shell:
         """
-        linsi --thread {threads} {input} > {output} 2> {log}
-        """
-        
-rule run_trimal:
-    input:
-        f"{TREE_DIR}/buscos/mafft_alignments/{{sco}}.fasta"
-    output:
-        f"{TREE_DIR}/buscos/trimal_alignments/{{sco}}.fasta"
-    conda: "../envs/tree.yaml"
-    threads: 2
-    log: f"{LOG_DIR}/trimal/{{sco}}_trimal.log"
-    shell:
-        """
-        trimal -in {input} -out {output} -automated1 2> {log}
+        compleasm run -a {input.fasta} -o {params.outdir} -t {threads} \
+            -l {params.lineage} --odb {params.odb} -L {params.lib} &>{log}
         """
 
-def get_SCOs(wildcards):
-    ck_output = checkpoints.create_sco_fastas.get(**wildcards).output[0]
-    SCO, = glob_wildcards(os.path.join(ck_output, "{sco}.fasta"))
-    return expand(f"{TREE_DIR}/buscos/trimal_alignments/{{sco}}.fasta", sco=SCO)
 
-rule catfasta2phyml:
+rule sco_fastas:
     input:
-        get_SCOs
+        markers=expand(rules.compleasm_run.output.markers, genome=TREE_GENOMES),
     output:
-        f"{TREE_DIR}/buscos/all_scos_concatenated.fasta"
-    conda: "../envs/tree.yaml"
-    threads: 2
-    log: f"{LOG_DIR}/catfasta2phyml/catfasta2phyml.log"
-    shell:
-        """
-        catfasta2phyml -f -c {input} > {output} 2> {log}
-        """
-
-rule split_tree_input_by_subgenome:
-    input:
-        rules.catfasta2phyml.output
-    output:
-        f"{TREE_DIR}/buscos/all_scos_concatenated_{{sg}}Removed.fasta"
-    conda: "../envs/tree.yaml"
-    script:
-        "scripts/python/split_tree_input_by_subgenome.py"
-
-rule run_iqtree:
-    input:
-        rules.split_tree_input_by_subgenome.output 
-    output:
-        tree = f"{TREE_DIR}/iqtree/all_scos_{{sg}}Removed.treefile"
-    conda: "../envs/tree.yaml"
-    threads: 2
-    log: f"{LOG_DIR}/iqtree/iqtree_{{sg}}Removed.log"
-    threads: 8
+        fastas=directory(f"{TREE_DIR}/sco_fastas"),
+        stats=f"{TREE_DIR}/sco_stats.tsv",
+    log:
+        f"{LOGS}/sco_fastas/sco_fastas.log",
+    conda:
+        "../envs/tree.yaml"
     params:
-        prefix = f"{TREE_DIR}/iqtree/all_scos_{{sg}}Removed" 
+        script=f"{workflow.basedir}/scripts/python/sco_fastas.py",
+        markers=lambda w, input: " ".join(
+            f"--marker {g}={m}" for g, m in zip(TREE_GENOMES, input.markers)
+        ),
     shell:
         """
-        iqtree -s {input} -nt {threads} --seqtype AA --prefix {params.prefix} &> {log}
+        python3 {params.script} {params.markers} --outdir {output.fastas} \
+            --stats {output.stats} &>{log}
         """
 
-rule trees_done:
+
+rule align_scos:
+    """
+    MAFFT L-INS-i then trimAl -automated1 on every SCO, in parallel within one
+    job. Alignments trimmed to nothing are dropped.
+    """
     input:
-        expand(rules.run_iqtree.output, sg=["TrepO", "TrepP"])
+        rules.sco_fastas.output.fastas,
     output:
-        f"{TREE_DIR}/trees.done"
+        directory(f"{TREE_DIR}/sco_alignments"),
+    log:
+        f"{LOGS}/align_scos/align_scos.log",
+    benchmark:
+        f"{BENCH}/align_scos/align_scos.tsv"
+    conda:
+        "../envs/tree.yaml"
+    threads: TREE["align_threads"]
+    resources:
+        mem_mb=lambda w, attempt: attempt * TREE["mem_mb"],
+        runtime=lambda w, attempt: attempt * TREE["runtime_min"],
+    params:
+        tmp=f"{TREE_DIR}/sco_mafft_tmp",
     shell:
         """
-        touch {output}
+        (
+            rm -rf {params.tmp} {output} && mkdir -p {params.tmp} {output}
+            export TMPD={params.tmp} OUTD={output}
+            find {input} -name '*.fa' -print0 | xargs -0 -P {threads} -I FILE bash -c '
+              set -euo pipefail
+              b=$(basename FILE .fa)
+              linsi --quiet --thread 1 FILE > "$TMPD/$b.fa"
+              trimal -in "$TMPD/$b.fa" -out "$OUTD/$b.fa" -automated1
+              [ -s "$OUTD/$b.fa" ] || rm -f "$OUTD/$b.fa"'
+            rm -rf {params.tmp}
+            n=$(find {output} -name '*.fa' | wc -l)
+            echo "Alignments kept: $n"
+            [ "$n" -gt 0 ]
+        ) &>{log}
         """
 
+
+rule iqtree:
+    input:
+        rules.align_scos.output,
+    output:
+        tree=f"{TREE_DIR}/iqtree/scos.treefile",
+        iqtree=f"{TREE_DIR}/iqtree/scos.iqtree",
+    log:
+        f"{LOGS}/iqtree/iqtree.log",
+    benchmark:
+        f"{BENCH}/iqtree/iqtree.tsv"
+    conda:
+        "../envs/tree.yaml"
+    threads: TREE["iqtree_threads"]
+    resources:
+        mem_mb=lambda w, attempt: attempt * TREE["mem_mb"],
+        runtime=lambda w, attempt: attempt * TREE["runtime_min"],
+    params:
+        prefix=lambda w, output: output.tree.removesuffix(".treefile"),
+        model=TREE["iqtree_model"],
+        seed=TREE["seed"],
+    shell:
+        """
+        iqtree3 -s {input} --seqtype AA -m {params.model} -T {threads} \
+            --seed {params.seed} --prefix {params.prefix} --redo &>{log}
+        """
+
+
+rule root_tree:
+    input:
+        rules.iqtree.output.tree,
+    output:
+        tree=f"{TREE_DIR}/species_tree_rooted.nwk",
+        distances=f"{TREE_DIR}/patristic_distances.tsv",
+    log:
+        f"{LOGS}/root_tree/root_tree.log",
+    conda:
+        "../envs/tree.yaml"
+    params:
+        script=f"{workflow.basedir}/scripts/python/root_tree.py",
+        root=" ".join(TREE["root"] or []),
+    shell:
+        """
+        python3 {params.script} --tree {input} --root {params.root} \
+            --out {output.tree} --distances {output.distances} &>{log}
+        """
+
+
+rule check_outgroup_order:
+    input:
+        rules.root_tree.output.tree,
+    output:
+        f"{TREE_DIR}/outgroup_order_check.tsv",
+    log:
+        f"{LOGS}/check_outgroup_order/check.log",
+    conda:
+        "../envs/tree.yaml"
+    params:
+        script=f"{workflow.basedir}/scripts/python/check_outgroup_order.py",
+        sets=" ".join(
+            f"--set {o}:{sg}:{FOCAL_OF[sg]}:{','.join(ogs)}"
+            for o, d in OUTGROUP_SETS.items()
+            for sg, ogs in d.items()
+        ),
+        read_ogs=" ".join(READ_OUTGROUPS),
+        mode=config["outgroup_order_check"],
+    shell:
+        """
+        python3 {params.script} --tree {input} {params.sets} \
+            --read-outgroups {params.read_ogs} --mode {params.mode} \
+            --out {output} &>{log}
+        """

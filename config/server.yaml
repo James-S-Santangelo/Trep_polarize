@@ -1,0 +1,190 @@
+# Trep_polarize — lab server (rap-p125) configuration.
+# Paths marked EDIT are machine-specific. Run from workflow/ with
+#   ./run_snakemake.sh -n
+# With rerun-triggers: mtime, see README "What reruns" before changing values.
+
+# ──────────────────────────────────────────────────────────────────────────────
+# T. repens reference and chromosomes
+# ──────────────────────────────────────────────────────────────────────────────
+# The FASTA the panel was called against (UTM_Trep_v1.0 haploid mapping
+# assembly). Must be indexed (.fai). Panel REF alleles and the T. repens rows
+# of the alignment are both checked against it. EDIT
+reference: /research/references/trifolium/repens/UTM_Trep_v1.0/GCA_030408175.1_UTM_Trep_v1.0_genomic.fna
+
+# TSV: chrom (FASTA name), name (Chr01_Occ...), subgenome. Only listed
+# chromosomes are processed.
+chromosomes_file: ../resources/chromosomes.tsv
+
+# Genome name given to each subgenome of the reference in the species tree and
+# the Cactus alignment (letters/digits/underscore only; no dots).
+subgenomes:
+  Occ: TrepOcc
+  Pall: TrepPall
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Reference panel inputs (from clover_ref_panel)
+# ──────────────────────────────────────────────────────────────────────────────
+# Final biallelic SNP VCFs, one per chromosome ({chrom} filled in). Need
+# INFO/AC and INFO/AN (or GT, from which they are recomputed). EDIT
+panel_snp_vcf: /research/projects/trifolium/clover_ref_panel/results/vcfs/final/snps/{chrom}_snps_final.vcf.gz
+
+# Raw, unfiltered freebayes output per chromosome (every variant record, any
+# type, before any filter). Every base inside a record's REF span is excluded
+# from the monomorphic sites, so sites the panel filtered out are not counted
+# as monomorphic. EDIT
+raw_vcf: /research/projects/trifolium/clover_ref_panel/results/vcfs/{chrom}/{chrom}_concat.vcf.gz
+
+# mosdepth --quantize BED files from align_trifolium_reads, one per panel
+# sample, found once at DAG construction as {sample}{mosdepth_suffix} below
+# mosdepth_root (a path or list). Every sample in the panel VCF must have one,
+# with its .csi index. EDIT
+mosdepth_root:
+  - /research/projects/trifolium/align_trifolium_reads/results
+mosdepth_suffix: .quantized.bed.gz
+mosdepth_exclude_dirs: [tmp, logs, .snakemake, markdup, fastp, fastqc]
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Callable monomorphic sites
+# ──────────────────────────────────────────────────────────────────────────────
+# A non-variant position counts as callable when at least min_sample_frac of
+# panel samples have depth >= min_depth (mirrors the panel's per-genotype
+# DP < 5 masking and 5% site-missingness filter). Depth comes from the
+# mosdepth quantize bins, so min_depth must be a bin boundary (bins in
+# align_trifolium_reads: 0:1:5:10:20:50:).
+callable:
+  min_depth: 5
+  min_sample_frac: 0.95
+  # Upper bound on summed depth across samples, applied to the LOWER bound of
+  # each sample's bin (so it only removes positions that certainly exceed it).
+  # Set to the panel's max-depth site filter; null = no upper bound.
+  max_total_depth: null
+  # Exclude this many bases either side of every raw variant record too.
+  variant_pad: 0
+  mem_mb: 16000                 # per attempt; ~2 x 4 bytes x chromosome length + overhead
+  runtime_min: 120              # per attempt
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Outgroup genomes
+# ──────────────────────────────────────────────────────────────────────────────
+# Assemblies for the species tree and Cactus (name: FASTA, plain or gz).
+# Names: letters/digits/underscore, no dots. The two T. repens subgenomes are
+# added automatically from `reference`. Avoid polyploids (e.g. T. dubium). EDIT
+assemblies:
+  Tocc: /research/references/trifolium/occidentale/drTriOcci1/drTriOcci1.hap1.fa.gz   # DToL; EDIT path
+  Tprat: /research/references/trifolium/pratense/GCF_020283565.1/GCF_020283565.1_ARS_RC_1.1_genomic.fna
+  Tfrag: /research/references/trifolium/fragiferum/GCA_954870985.1/GCA_954870985.1_drTriFrag1.1_genomic.fna
+
+# Read-based outgroups (no assembly): BAMs aligned to `reference` with
+# align_trifolium_reads. Bases are called only on chromosomes of the listed
+# subgenome. With several BAMs, samples must agree (see read_calls). EDIT
+read_outgroups:
+  Tpall:
+    subgenome: Pall
+    bams:
+      - /research/projects/trifolium/align_trifolium_reads/results/progenitors/markdup/TPAL_01.markdup.bam
+
+# Per-sample base call from reads at one position: depth in [min_depth,
+# max_depth] after MAPQ/BASEQ filters, and the most common base at least
+# min_major_frac of reads (so heterozygous positions become N). Across BAMs
+# the calls must agree, else N. Positions that are heterozygous or disagree
+# are also flagged (outgroup polymorphic; reported per SNP in the output).
+read_calls:
+  min_mapq: 20
+  min_baseq: 20
+  min_depth: 3
+  max_depth: 100
+  min_major_frac: 0.8
+  mem_mb: 8000
+  runtime_min: 240
+
+# Outgroup sets: each is a {oset} wildcard, run through est-sfs separately so
+# results can be compared. Per subgenome, an ORDERED list of 1-3 outgroups,
+# closest first (est-sfs assumes the topology ((focal,o1),o2),o3). The order
+# of assembly outgroups is checked against the species tree; the run stops
+# if it disagrees (outgroup_order_check: warn to continue anyway).
+outgroup_sets:
+  distant:
+    Occ: [Tprat, Tfrag]
+    Pall: [Tprat, Tfrag]
+  progenitor:
+    Occ: [Tocc, Tprat, Tfrag]
+    Pall: [Tpall, Tprat, Tfrag]
+outgroup_order_check: error     # error | warn
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Species tree (single-copy BUSCOs -> IQ-TREE) for the Cactus guide tree
+# ──────────────────────────────────────────────────────────────────────────────
+tree:
+  lineage: embryophyta          # compleasm lineage (compleasm list --remote)
+  odb: odb12
+  compleasm_threads: 8
+  compleasm_mem_mb: 32000
+  compleasm_runtime_min: 720
+  align_threads: 16             # parallel MAFFT-linsi + trimAl over SCOs
+  iqtree_threads: 8
+  iqtree_model: MFP             # IQ-TREE -m
+  seed: 42
+  # Tips to root the Cactus guide tree on (Cactus no longer accepts
+  # polytomies). Empty = midpoint rooting.
+  root: []
+  mem_mb: 16000
+  runtime_min: 720
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Cactus (official container; bioconda's build lacks taffy for hal2maf)
+# ──────────────────────────────────────────────────────────────────────────────
+cactus:
+  threads: 32                   # Toil --maxCores
+  mem_mb: 300000                # Toil --maxMemory; also the Snakemake memory request
+  runtime_min: 10080
+  work_dir: /tmp                # Toil --workDir (large local scratch). EDIT
+  extra: ""
+hal2maf:
+  # norm keeps duplicated rows; the parser then sets a duplicated outgroup to
+  # missing and skips blocks where T. repens itself is duplicated (as before).
+  # single = Cactus picks the most similar copy per species instead.
+  out_type: norm
+  chunk_size: 1000000
+  threads: 8
+  mem_mb: 32000
+  runtime_min: 720
+  extra: ""
+  # Fail if more than this fraction of aligned T. repens bases disagree with
+  # the reference FASTA (guards against coordinate shifts).
+  max_ref_mismatch_frac: 0.001
+  parse_mem_mb: 16000
+
+# ──────────────────────────────────────────────────────────────────────────────
+# est-sfs
+# ──────────────────────────────────────────────────────────────────────────────
+est_sfs:
+  # Gene copies per site: each SNP's counts are subsampled (hypergeometric,
+  # without replacement) to n; sites with AN < n are dropped. Odd n avoids
+  # tied major/minor counts. est-sfs runtime grows with n and site count.
+  n_copies: 201
+  model: 1                      # 0 Jukes-Cantor, 1 Kimura 2-parameter, 2 rate-6
+  nrandom: 5                    # random starting points for the ML search
+  # Chromosomes are split into equal chunks run separately (each estimates
+  # its own rates from its own SNPs + monomorphic sites, keeping their true
+  # ratio). Changing it changes every est-sfs input (rerun: see README).
+  chunk_size: 10000000
+  # Fraction of callable monomorphic sites kept (1 = all, correct ratio).
+  # Lower values speed est-sfs up but bias its rate estimates.
+  mono_fraction: 1.0
+  seed: 42
+  mem_mb: 8000
+  runtime_min: 2880
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Ancestral allele calls
+# ──────────────────────────────────────────────────────────────────────────────
+# A SNP is polarized when P(REF ancestral) >= cutoff (AA = REF) or
+# <= 1 - cutoff (AA = ALT); otherwise AA = "." (unresolved). New cutoffs only
+# rerun the cheap calling step if forced (see README).
+p_cutoff: 0.9
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Output
+# ──────────────────────────────────────────────────────────────────────────────
+results_prefix: /research/projects/trifolium/Trep_polarize/results    # EDIT
+log_prefix: /research/projects/trifolium/Trep_polarize/logs           # EDIT

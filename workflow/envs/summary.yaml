@@ -1,0 +1,6 @@
+# summary.smk
+channels:
+  - conda-forge
+dependencies:
+  - r-base=4.5.3        # 4.6 blocked: r-tidyverse 2.0.0 has only r45 builds (Dec 2026)
+  - r-tidyverse=2.0.0

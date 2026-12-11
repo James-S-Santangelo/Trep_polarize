@@ -1,0 +1,243 @@
+## White clover SNP polarization (ancestral alleles with est-sfs)
+
+Snakemake pipeline that infers the ancestral allele of every SNP in the white
+clover (*Trifolium repens*) reference panel, as a probability, using outgroup
+genomes and [est-sfs](https://sourceforge.net/projects/est-usfs/). Inputs are
+the final SNP VCFs and the raw (pre-filter) VCFs of
+[clover_ref_panel](https://github.com/James-S-Santangelo/clover_ref_panel), the
+mosdepth files and BAMs of
+[align_trifolium_reads](https://github.com/James-S-Santangelo/align_trifolium_reads),
+and outgroup assemblies. Every outgroup set in the config is run separately,
+so the sets can be compared.
+
+### Strategy
+
+1. **Subgenomes as genomes.** The *T. occidentale* and *T. pallescens*
+   subgenomes of the panel's reference (`resources/chromosomes.tsv`) become two
+   genomes (`TrepOcc`, `TrepPall`). Alignment coordinates are therefore panel
+   coordinates, with no liftover, and each subgenome gets its own outgroups.
+2. **Species tree** for the Cactus guide tree and the outgroup-order check.
+   compleasm finds BUSCOs that are complete and single-copy in every genome
+   (single-copy in each subgenome despite the tetraploid genome). Each is
+   aligned with MAFFT L-INS-i and trimmed with trimAl `-automated1`, and
+   IQ-TREE 3 builds a supermatrix tree from them. The tree is then rooted
+   (`tree.root`, or at the midpoint), because Cactus no longer accepts
+   polytomies.
+3. **One Cactus alignment** of all genomes, then a MAF per chromosome
+   (`cactus-hal2maf --refGenome <subgenome> --refSequence <chrom>`). Choosing
+   outgroup sets happens downstream, so a new set never reruns Cactus.
+4. **Outgroup bases** at every T. repens position, stored per genome and
+   looked up by **name**, never by column position:
+   - Assemblies come from the MAF. MAF starts are 0-based and are converted to
+     1-based, and minus-strand reference blocks are handled.
+   - Soft-masked bases count as bases. Gaps and N count as missing.
+   - A genome with several rows in a block is missing for that block, and a
+     block where T. repens itself is duplicated is skipped.
+   - Every aligned T. repens base is checked against the reference FASTA, so a
+     coordinate shift fails the job (`hal2maf.max_ref_mismatch_frac`).
+   - Read-based outgroups (e.g. *T. pallescens*, which has no assembly yet)
+     come from `bcftools mpileup` allele depths on their own subgenome's
+     chromosomes. A position is called when depth and major-base fraction pass
+     `read_calls`, and multiple samples must agree.
+5. **Sites given to est-sfs:**
+   - **SNPs:** every panel SNP, with AC/AN recomputed from the genotypes.
+   - **Monomorphic sites:** every *callable* non-variant position. Callable
+     means at least `callable.min_sample_frac` of panel samples have depth
+     ≥ `callable.min_depth` (from the mosdepth `--quantize` bins, matching the
+     panel's `DP < 5` masking), the position is not inside any raw variant
+     record (so sites the panel filtered out are never counted as
+     monomorphic), and it passes the optional upper depth bound.
+
+   est-sfs fits outgroup branch rates to whatever sites it gets. Giving it
+   SNPs only (as the old version did) inflates the apparent divergence.
+6. **est-sfs input**, per outgroup set and per 10-Mb chunk:
+   - Each SNP is subsampled without replacement (hypergeometric) from its
+     AC of AN called copies to `n_copies` copies, because est-sfs needs the
+     same number of copies at every site. SNPs with AN < n are dropped. The
+     default n is odd (201), so major and minor counts can't tie.
+   - Monomorphic sites get n copies of REF.
+   - Outgroups are written closest first, as est-sfs's model
+     ((focal, o1), o2), o3 requires.
+   - Chunking keeps the true ratio of monomorphic sites to SNPs while
+     letting est-sfs run in parallel. Its runtime grows with both the number
+     of sites and n (see limits). Each chunk estimates its own rates, and the
+     summary shows whether they agree.
+   - The seed is written inside the run rule because est-sfs overwrites its
+     seed file.
+7. **Ancestral calls:** each SNP gets P(REF ancestral) by one of four methods
+   (`AA_METHOD`):
+   - `p_major`: SNP still polymorphic after subsampling; uses est-sfs's
+     P(major allele ancestral), oriented to REF.
+   - `node1`: SNP lost to subsampling, with 2–3 outgroups; uses the posterior
+     of the internal node between T. repens and outgroup 1, conditioned on
+     the two observed alleles.
+   - `p_fixed`: SNP lost to subsampling, with 1 outgroup; uses P(fixed allele
+     ancestral).
+   - `tie`: only possible with even n; no call.
+
+   The call is **AA = REF if P ≥ `p_cutoff` (c), ALT if P ≤ 1 − c, otherwise
+   "."**. With c = 0.9, a SNP is polarized only when one allele has at least
+   90% posterior probability of being ancestral. A higher c gives fewer but
+   more reliable calls. The old version dropped SNPs whose *minor* allele was
+   confidently ancestral, and this one keeps them.
+8. **Summary** across outgroup sets:
+   - Derived-allele frequency spectra of polarized SNPs. An excess at high
+     frequency is the signature of misorientation, such as from incomplete
+     lineage sorting with a progenitor outgroup.
+   - est-sfs's own unfolded SFS.
+   - Resolution rates and agreement between sets.
+   - Per-chunk rates.
+   - Input checks: callable fraction, alignment coverage, reference check.
+
+**Fixed from the previous (notebook) version:**
+- Final positions were 0-based (one base off).
+- Soft-masked outgroup bases were treated as missing.
+- Outgroups were read by column position, with an order that wasn't
+  guaranteed.
+- `2N − AC` ignored missing genotypes.
+- Confidently minor-ancestral SNPs were dropped.
+- The est-sfs p-value header and columns were hard-coded.
+- `grep {chrom}` matched substrings.
+- Notebook and script paths were relative to `rules/`.
+- There were `.done` sentinels, and a tree with three taxa (one possible
+  topology).
+
+### Outputs (`results_prefix`)
+
+| Path | Contents |
+|---|---|
+| `ancestral_alleles/{oset}/{chrom}_ancestral.vcf.gz` | Sites-only panel VCF with AC/AN and `INFO/AA` (ancestral base, `.` = unresolved), `INFO/AA_PREF` (P(REF ancestral)), `INFO/AA_METHOD` |
+| `ancestral_alleles/{oset}/{chrom}_ancestral.tsv.gz` | Per SNP (tabix-indexed): alleles, AC/AN, subsampled counts, P(major ancestral), P(REF ancestral), method, AA, outgroup bases (set order), read-outgroup polymorphism flag |
+| `est_sfs/{oset}/{chrom}/chunk{k}.sfs` | est-sfs unfolded SFS (n + 1 classes) per chunk |
+| `est_sfs/{oset}/{chrom}/chunk{k}_rates.tsv`, `_input_stats.tsv` | est-sfs log-likelihood, rates, kappa; sites, dropped SNPs, outgroup missingness |
+| `summary/polarization_summary.{pdf,tsv}` | Spectra and resolution per set × subgenome |
+| `summary/oset_agreement.tsv`, `est_sfs_rates.tsv`, `input_checks.tsv` | Agreement between sets; all rates; all input checks |
+| `species_tree/species_tree_rooted.nwk`, `outgroup_order_check.tsv`, `patristic_distances.tsv` | Guide tree and outgroup-order check |
+| `cactus/alignment.hal`, `cactus/maf/{chrom}.maf.gz` | Whole-genome alignment and per-chromosome MAFs |
+| `sites/{chrom}/sites_stats.tsv`, `callable_stats.tsv` | SNPs, callable and monomorphic counts per chromosome |
+| `outgroup_bases/{genome or read outgroup}/…_stats.tsv` | Alignment coverage, duplicates, reference check; read-call rates |
+
+To add the annotation to a genotype VCF of the same sites:
+`bcftools annotate -a {chrom}_ancestral.vcf.gz -c INFO/AA,INFO/AA_PREF,INFO/AA_METHOD in.vcf.gz`.
+
+### Running (lab server)
+
+```bash
+conda env create -f environment.yaml -n trep_polarize
+conda activate trep_polarize
+cd workflow
+./run_snakemake.sh -n      # dry run
+./run_snakemake.sh         # in tmux/screen
+```
+
+Before the first run:
+- Edit the `EDIT` paths in `config/server.yaml`. These include the
+  *T. occidentale* assembly, the *T. pallescens* BAM(s), the raw-VCF pattern,
+  the mosdepth root and, if the panel used one, `callable.max_total_depth`.
+- Align the *T. pallescens* reads with align_trifolium_reads to the same
+  reference first.
+- The reference needs its `.fai`, and the mosdepth BEDs their `.csi`
+  (written by mosdepth).
+- Apptainer/Singularity must be on PATH for Cactus. Set
+  `apptainer-args: --bind ...` in `workflow/profiles/local/profile.yaml` to
+  cover the genome and results paths.
+- Firewall: allow `conda.anaconda.org`, `quay.io` plus the hosts it serves
+  image layers from (check the error of a test
+  `apptainer pull docker://quay.io/comparative-genomics-toolkit/cactus:v3.3.0`),
+  and the BUSCO data host for `compleasm download` (check its log if it
+  fails).
+
+**What reruns** (`rerun-triggers: mtime`): new outgroup sets and new
+chromosomes are new targets. Config values are not tracked, so a change
+needs `--forcerun`:
+
+| Changed | `--forcerun` |
+|---|---|
+| `p_cutoff` | `call_ancestral` |
+| `est_sfs` (`n_copies`, `model`, `nrandom`, `seed`) | `est_sfs_input` |
+| `est_sfs.chunk_size` | `est_sfs_input` (chunk files are renumbered; delete `est_sfs/` first) |
+| `callable`, `est_sfs.mono_fraction` | `callable_mask` (or `build_sites` for `variant_pad`/`mono_fraction`) |
+| `read_calls` | `read_outgroup_bases` |
+| an outgroup set's members or order | delete `est_sfs/{oset}` and `ancestral_alleles/{oset}` |
+| assemblies, tree settings | `compleasm_run` (everything downstream, including Cactus, reruns) |
+
+### Resources and known limits
+
+- **est-sfs runtime** grows with both site count and n. Measured in the build
+  sandbox (2 CPUs, 3 outgroups, Kimura): 200k sites at n = 201 took 354 s; 1M
+  sites at n = 201 and 200k sites at n = 1161 did not finish within 900 s.
+  The defaults (n = 201, 10-Mb chunks) therefore give one job per chunk
+  taking hours, not days. Check `benchmarks/run_est_sfs/` after the first
+  chromosome and adjust `chunk_size`, `nrandom` or `runtime_min`. Two
+  outgroups run roughly 10× faster than three.
+- **Cactus** with about six ~0.5–1 Gb plant genomes: allow days and
+  hundreds of GB of RAM (`cactus.mem_mb`). An interrupted run restarts from
+  its job store when the seqFile is unchanged.
+- **Incomplete lineage sorting:** est-sfs assumes no polymorphism shared
+  between the focal species and its outgroups. With a progenitor split of
+  ~15–28 ka this is violated, and the bias grows with derived-allele
+  frequency. The `progenitor` vs `distant` comparison in the summary, and
+  the `read_outgroup_poly` flag (sites where the *T. pallescens* reads look
+  heterozygous or disagree), are the diagnostics.
+- **Guide tree** branch lengths are amino-acid substitutions per site, which
+  are shorter than neutral divergence. Cactus uses them only as a guide.
+  Read-based outgroups are not in the tree, so their position is not
+  checked (they are expected first).
+- **Callable sites** are judged on depth only (no GQ for invariant sites).
+  The upper depth bound uses mosdepth bin lower bounds, so it removes only
+  positions certain to exceed it. Panel SNPs are all kept, even the ~10%
+  outside the callable mask in the test data, because they already passed
+  the panel's own filters.
+- **Reference bias:** *T. pallescens* reads are mapped to the T. repens
+  reference, so divergent regions lose coverage and become missing.
+- **SNPs lost to subsampling** (rare variants) are polarized from the node
+  posterior (`node1`), not from est-sfs's P(major ancestral).
+
+### Testing
+
+`.test/build_test_data.sh` simulates two 200-kb chromosomes (one per
+subgenome), 30 samples, a read-based outgroup (two BAMs), and the truth. It
+pre-seeds the outputs of the species-tree and Cactus stages: compleasm needs
+a BUSCO download, and Cactus needs Apptainer. The MAFs it writes include
+minus-strand blocks, insertions, duplicated rows, duplicated-reference
+blocks, soft-masking and absent rows.
+
+```bash
+.test/build_test_data.sh            # needs samtools/bcftools/htslib + numpy on PATH
+cd workflow
+snakemake --configfile ../.test/config_test.yaml --workflow-profile profiles/local --cores 2 \
+  --allowed-rules all check_outgroup_order panel_snps raw_variant_spans callable_mask \
+    build_sites maf_outgroup_bases read_outgroup_bases est_sfs_input run_est_sfs \
+    call_ancestral concat_ancestral_calls ancestral_vcf summarize
+```
+
+Results (Dec 2026, all 46 jobs):
+
+| Outgroup set | Resolved SNPs | Correct among resolved | REF happened to be ancestral |
+|---|---|---|---|
+| `distant` | 87–88% | 98% | 78–81% |
+| `progenitor` | 92–99% | 99% | 78–81% |
+
+- The alignment matched the reference at every aligned base.
+- A MAF shifted by one base fails with 58% mismatches.
+- A wrong outgroup order stops the run.
+- No monomorphic site fell inside a raw variant span.
+
+`snakefmt --check` and `snakemake --lint` are clean. The species-tree and
+Cactus rules have only been dry-run, and have not yet been run on real data.
+
+### Versions (checked December 2026)
+
+| Tool | Version | Notes |
+|---|---|---|
+| Snakemake | 9.27.2 | Python 3.14 (3.15 blocked: Snakemake needs pandas < 3) |
+| Cactus | 3.3.0 (`quay.io/comparative-genomics-toolkit/cactus:v3.3.0`) | Container: bioconda's cactus 3.3.0 lacks taffy, used by `cactus-hal2maf`. `--dupeMode` became `--outType`. Record the image digest after the first pull. |
+| est-sfs | 2.04 | Latest. Needs gsl < 2.8, so it has its own env without bcftools. |
+| compleasm | 0.2.10 (odb12) | Its tree env is held at Python 3.13 (sepp → pasta has no 3.14 build) |
+| IQ-TREE | 3.1.4 | Binary `iqtree3` |
+| MAFFT / trimAl | 7.526 / 1.5.1 | |
+| samtools / bcftools / htslib | 1.25 | |
+| Python / numpy / pandas | 3.15 / 2.5.5 / 3.1.2 | Script envs |
+| R / tidyverse | 4.5.3 / 2.0.0 | R 4.6 blocked: tidyverse 2.0.0 has only r45 builds |
+
+Conda pin files (`workflow/envs/*.linux-64.pin.txt`) fix exact builds.

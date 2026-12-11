@@ -1,2 +1,6 @@
+.snakemake/
 .parallel
-.snakemake
+.test/data/
+.test/results/
+.test/logs/
+__pycache__/

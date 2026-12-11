@@ -1,0 +1,144 @@
+# Helper functions only (no rules). Anything that touches the filesystem runs
+# once at parse time, from the Snakefile.
+
+import gzip
+import math
+import os
+import re
+import zlib
+
+GENOME_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+
+
+def check_genome_name(name, where):
+    """
+    Genome names become HAL genome names and MAF row prefixes
+    ("<genome>.<chrom>"); the MAF parser splits on the first dot, so names
+    must not contain dots (chromosome names may, e.g. CP125836.1).
+    """
+    if not GENOME_NAME_RE.match(name):
+        raise ValueError(
+            f"{where}: genome name '{name}' must match {GENOME_NAME_RE.pattern} "
+            "(letters, digits, underscore; no dots or spaces)"
+        )
+
+
+def read_fai(path):
+    """{sequence: length} from a samtools .fai index."""
+    if not os.path.exists(path):
+        raise ValueError(
+            f"{path} not found: index the reference with 'samtools faidx' first"
+        )
+    out = {}
+    with open(path) as fh:
+        for line in fh:
+            name, length = line.split("\t")[:2]
+            out[name] = int(length)
+    return out
+
+
+def chunk_ids(length, chunk_size):
+    """1-based chunk numbers for a chromosome split into equal-size chunks."""
+    return [str(i) for i in range(1, math.ceil(length / chunk_size) + 1)]
+
+
+def vcf_samples(path):
+    """
+    Sample names from the #CHROM line of a (b)gzipped VCF, read with the
+    standard library so the sample list is known at DAG construction.
+    """
+    if not os.path.exists(path):
+        raise ValueError(f"Panel VCF not found: {path}")
+    with gzip.open(path, "rt") as fh:
+        for line in fh:
+            if line.startswith("#CHROM"):
+                return line.rstrip("\n").split("\t")[9:]
+            if not line.startswith("#"):
+                break
+    raise ValueError(f"No #CHROM header line in {path}")
+
+
+def find_files(roots, suffix, names, exclude_dirs=()):
+    """
+    One walk over `roots`, matching files named exactly {name}{suffix} for the
+    requested names. Raises (naming the samples) when a name has zero or
+    several matches, so problems surface at DAG construction, not mid-run.
+    """
+    if isinstance(roots, str):
+        roots = [roots]
+    wanted = set(names)
+    hits = {n: [] for n in wanted}
+    exclude = set(exclude_dirs)
+    seen = set()
+    stack = list(roots)
+    while stack:
+        d = stack.pop()
+        real = os.path.realpath(d)
+        if real in seen:
+            continue
+        seen.add(real)
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    if e.is_dir(follow_symlinks=True):
+                        if e.name not in exclude:
+                            stack.append(e.path)
+                    elif e.name.endswith(suffix):
+                        n = e.name[: -len(suffix)]
+                        if n in wanted:
+                            hits[n].append(e.path)
+        except (PermissionError, FileNotFoundError):
+            continue
+    missing = sorted(n for n, p in hits.items() if not p)
+    multi = {n: p for n, p in hits.items() if len(p) > 1}
+    if missing:
+        raise ValueError(
+            f"No '*{suffix}' file under {roots} for {len(missing)} sample(s): "
+            f"{missing[:20]}{' ...' if len(missing) > 20 else ''}"
+        )
+    if multi:
+        ex = dict(list(multi.items())[:5])
+        raise ValueError(f"Several '*{suffix}' files for {len(multi)} sample(s): {ex}")
+    return {n: p[0] for n, p in hits.items()}
+
+
+def chunk_seed(base_seed, chrom, chunk):
+    """Deterministic per-chunk seed, identical across outgroup sets."""
+    return (int(base_seed) + zlib.crc32(f"{chrom}:{chunk}".encode())) % (2**31 - 1)
+
+
+def genome_fasta_path(genome):
+    """FASTA of one genome in the species tree / Cactus alignment."""
+    if genome in FOCAL:
+        sg = {v: k for k, v in FOCAL_OF.items()}[genome]
+        return rules.subgenome_fasta.output.fa.format(sg=sg)
+    return ASSEMBLIES[genome]
+
+
+def genome_fasta(wildcards):
+    return genome_fasta_path(wildcards.genome)
+
+
+def oset_outgroups(oset, subgenome):
+    """Ordered outgroup list (closest first) for one outgroup set and subgenome."""
+    return OUTGROUP_SETS[oset][subgenome]
+
+
+def chrom_chunks(chrom):
+    return CHUNKS[chrom]
+
+
+def outgroup_inputs(wildcards):
+    """
+    Outgroup base arrays needed for one chromosome in one outgroup set: the
+    Cactus-derived array (always) plus one array per read-based outgroup used
+    by this set on this chromosome's subgenome.
+    """
+    sg = SUBGENOME[wildcards.chrom]
+    ins = {"cactus": rules.maf_outgroup_bases.output.npz.format(chrom=wildcards.chrom)}
+    for og in oset_outgroups(wildcards.oset, sg):
+        if og in READ_OUTGROUPS:
+            ins[og] = rules.read_outgroup_bases.output.npz.format(
+                read_og=og, chrom=wildcards.chrom
+            )
+    return ins

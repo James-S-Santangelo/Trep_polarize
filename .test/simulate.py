@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""
+Simulated inputs for the test run, with the true ancestral allele of every
+SNP recorded so polarization accuracy can be checked.
+
+Two chromosomes (one per subgenome). An ancestral sequence evolves along a
+fixed tree into the T. repens subgenome references and the outgroups. The
+panel SNPs have a neutral-like derived frequency spectrum; the reference
+carries the derived allele at a rate equal to its frequency, so REF is often
+not ancestral. Writes:
+  reference FASTA, panel VCF + raw VCF per chromosome, mosdepth quantize BEDs
+  per sample, SAM files for a read-based outgroup (2 samples), a cactus-style
+  MAF per chromosome (with minus-strand reference blocks, insertions,
+  duplicated outgroup rows, duplicated-reference blocks, soft-masking and
+  missing rows), the rooted species tree, and truth.tsv.
+"""
+
+import argparse
+import os
+
+import numpy as np
+
+B = np.array(list("ACGT"))
+COMP = {"A": "T", "C": "G", "G": "C", "T": "A", "a": "t", "c": "g", "g": "c", "t": "a", "-": "-", "N": "N", "n": "n"}
+
+
+def mutate(seq, rate, rng):
+    s = seq.copy()
+    hit = rng.random(len(s)) < rate
+    s[hit] = (s[hit] + rng.integers(1, 4, hit.sum())) % 4
+    return s
+
+
+def revcomp(t):
+    return "".join(COMP[c] for c in reversed(t))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--outdir", required=True)
+    ap.add_argument("--resultsdir", required=True)
+    ap.add_argument("--length", type=int, default=200000)
+    ap.add_argument("--samples", type=int, default=30)
+    ap.add_argument("--seed", type=int, default=1)
+    a = ap.parse_args()
+    rng = np.random.default_rng(a.seed)
+    o = a.outdir
+    for d in ["vcf", "raw", "mosdepth/projA", "mosdepth/projB", "reads"]:
+        os.makedirs(f"{o}/{d}", exist_ok=True)
+    os.makedirs(f"{a.resultsdir}/cactus/maf", exist_ok=True)
+    os.makedirs(f"{a.resultsdir}/species_tree", exist_ok=True)
+
+    L = a.length
+    chroms = {"CP000001.1": "Occ", "CP000002.1": "Pall"}
+    samples = [f"S{i:02d}" for i in range(a.samples)]
+    ref_fa = open(f"{o}/reference.fa", "w")
+    truth = open(f"{o}/truth.tsv", "w")
+    truth.write("chrom\tpos\tancestral\tderived\tref\tdaf\n")
+    sam_hdr = "".join(f"@SQ\tSN:{c}\tLN:{L}\n" for c in chroms)
+    sams = [open(f"{o}/reads/Tpall_{k}.sam", "w") for k in (1, 2)]
+    for k, s in enumerate(sams, 1):
+        s.write(sam_hdr + f"@RG\tID:Tpall_{k}\tSM:Tpall_{k}\n")
+    beds = {s: [] for s in samples}
+
+    for chrom, sg in chroms.items():
+        anc = rng.integers(0, 4, L)               # ancestor of focal + outgroups
+        node_far = mutate(anc, 0.02, rng)         # lineage towards Tfrag/Tprat split
+        tfrag = mutate(anc, 0.10, rng)
+        tprat = mutate(node_far, 0.06, rng)
+        root_rep = mutate(node_far, 0.03, rng)    # ancestor of T. repens + progenitor
+        prog = mutate(root_rep, 0.01, rng)        # progenitor (Tocc / Tpall)
+        focal_anc = mutate(root_rep, 0.01, rng)   # T. repens ancestral state
+
+        # SNPs: true ancestral = focal_anc; derived allele frequency ~ 1/i
+        snp_pos = np.sort(rng.choice(np.arange(100, L - 100), size=L // 100, replace=False))
+        n = 2 * a.samples
+        i = np.arange(1, n)
+        p = (1 / i) / (1 / i).sum()
+        dcount = rng.choice(i, size=len(snp_pos), p=p)
+        daf = dcount / n
+        derived = (focal_anc[snp_pos] + rng.integers(1, 4, len(snp_pos))) % 4
+        refseq = focal_anc.copy()
+        carries = rng.random(len(snp_pos)) < daf
+        refseq[snp_pos[carries]] = derived[carries]
+
+        # reference with soft-masked stretches
+        txt = np.array(list("".join(B[refseq])))
+        for st in rng.integers(0, L - 2000, 20):
+            txt[st:st + 1000] = np.char.lower(txt[st:st + 1000])
+        ref_fa.write(f">{chrom}\n")
+        s = "".join(txt)
+        for k in range(0, L, 80):
+            ref_fa.write(s[k:k + 80] + "\n")
+
+        # panel VCF: genotypes from daf, ~3% missing; AC/AN deliberately absent
+        hdr = (
+            "##fileformat=VCFv4.2\n" + "".join(f"##contig=<ID={c},length={L}>\n" for c in chroms)
+            + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t" + "\t".join(samples) + "\n"
+        )
+        raw = open(f"{o}/raw/{chrom}_raw.vcf", "w")
+        raw.write(hdr.split("#CHROM")[0] + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
+        with open(f"{o}/vcf/{chrom}_snps.vcf", "w") as fh:
+            fh.write(hdr)
+            for j, pos0 in enumerate(snp_pos):
+                r = B[refseq[pos0]]
+                alt_base = B[derived[j]] if refseq[pos0] == focal_anc[pos0] else B[focal_anc[pos0]]
+                p_alt = daf[j] if refseq[pos0] == focal_anc[pos0] else 1 - daf[j]
+                gts = []
+                for _ in samples:
+                    if rng.random() < 0.03:
+                        gts.append("./.")
+                    else:
+                        g = rng.random(2) < p_alt
+                        gts.append(f"{int(g[0])}/{int(g[1])}")
+                fh.write(f"{chrom}\t{pos0 + 1}\t.\t{r}\t{alt_base}\t50\tPASS\t.\tGT\t" + "\t".join(gts) + "\n")
+                raw.write(f"{chrom}\t{pos0 + 1}\t.\t{r}\t{alt_base}\t50\t.\t.\n")
+                truth.write(f"{chrom}\t{pos0 + 1}\t{B[focal_anc[pos0]]}\t{B[derived[j]]}\t{r}\t{daf[j]:.4f}\n")
+            # filtered-out variants: raw only (an indel and some SNPs)
+        for pos0 in rng.choice(np.setdiff1d(np.arange(200, L - 200), snp_pos), 300, replace=False):
+            r = B[refseq[pos0]]
+            if rng.random() < 0.3:
+                raw.write(f"{chrom}\t{pos0 + 1}\t.\t{r}{B[refseq[pos0 + 1]]}{B[refseq[pos0 + 2]]}\t{r}\t5\t.\t.\n")
+            else:
+                raw.write(f"{chrom}\t{pos0 + 1}\t.\t{r}\t{B[(refseq[pos0] + 1) % 4]}\t5\t.\t.\n")
+        raw.close()
+
+        # mosdepth quantize BEDs: depth per 1 kb block per sample, low-depth regions
+        low = np.zeros(L // 1000, bool)
+        low[rng.choice(len(low), len(low) // 10, replace=False)] = True
+        labels = [(0, 1), (1, 5), (5, 10), (10, 20), (20, 50), (50, "inf")]
+        for smp in samples:
+            for blk in range(L // 1000):
+                d = rng.poisson(2 if low[blk] else 12)
+                lab = next(f"{lo}:{hi}" for lo, hi in labels if hi == "inf" or lo <= d < hi)
+                beds[smp].append((chrom, blk * 1000, (blk + 1) * 1000, lab))
+
+        # read-based outgroup on the Pall subgenome only: progenitor + het sites
+        if sg == "Pall":
+            het = rng.random(L) < 0.002
+            other = (prog + 1) % 4
+            for k, sam in enumerate(sams, 1):
+                for r_i in range(L * 15 // 100):
+                    st = int(rng.integers(0, L - 100))
+                    hap = prog[st:st + 100].copy()
+                    h = het[st:st + 100] & (rng.random(100) < 0.5)
+                    hap[h] = other[st:st + 100][h]
+                    sq = "".join(B[hap])
+                    sam.write(f"r{k}_{chrom}_{r_i}\t0\t{chrom}\t{st + 1}\t60\t100M\t*\t0\t0\t{sq}\t{'I' * 100}\tRG:Z:Tpall_{k}\n")
+
+        # MAF with T. repens subgenome as reference
+        refname = {"Occ": "TrepOcc", "Pall": "TrepPall"}[sg]
+        rows_src = {"Tprat": tprat, "Tfrag": tfrag}
+        if sg == "Occ":
+            rows_src["Tocc"] = prog
+        else:
+            rows_src["Tocc"] = mutate(prog, 0.05, rng)  # wrong progenitor: distant-ish
+        with open(f"{a.resultsdir}/cactus/maf/{chrom}.maf", "w") as m:
+            m.write("##maf version=1\n\n")
+            pos = 0
+            while pos < L:
+                size = int(min(rng.integers(200, 800), L - pos))
+                if rng.random() < 0.08:          # unaligned gap
+                    pos += size
+                    continue
+                cols_ref = list("".join(txt[pos:pos + size]))
+                rows = {g: list(np.char.lower(B[v[pos:pos + size]]) if rng.random() < 0.3 else B[v[pos:pos + size]])
+                        for g, v in rows_src.items() if rng.random() > 0.1}
+                # insertion relative to the reference
+                if size > 50 and rng.random() < 0.3:
+                    ins_at = int(rng.integers(10, size - 10))
+                    cols_ref.insert(ins_at, "-")
+                    for g in rows:
+                        rows[g].insert(ins_at, "A")
+                # deletions in outgroups
+                for g in rows:
+                    if rng.random() < 0.3:
+                        dst = int(rng.integers(0, len(rows[g]) - 5))
+                        rows[g][dst:dst + 5] = ["-"] * 5
+                ref_t = "".join(cols_ref)
+                minus = rng.random() < 0.25
+                lines = []
+                if minus:
+                    lines.append((refname, chrom, L - (pos + size), size, "-", L, revcomp(ref_t)))
+                else:
+                    lines.append((refname, chrom, pos, size, "+", L, ref_t))
+                if rng.random() < 0.03:        # duplicated in T. repens: whole block unusable
+                    lines.append((refname, chrom, 5, size, "+", L, ref_t))
+                for g, t in rows.items():
+                    t = "".join(t)
+                    t = revcomp(t) if minus else t
+                    nb = len(t.replace("-", ""))
+                    lines.append((g, "scaf1", 1000, nb, "+", 10 ** 7, t))
+                    if g == "Tprat" and rng.random() < 0.05:   # duplicated outgroup row
+                        lines.append((g, "scaf2", 50, nb, "-", 10 ** 7, t))
+                m.write("a score=0\n")
+                for g, c, st, sz, strand, srcsize, t in lines:
+                    m.write(f"s {g}.{c} {st} {sz} {strand} {srcsize} {t}\n")
+                m.write("\n")
+                pos += size
+
+    ref_fa.close()
+    truth.close()
+    for s in sams:
+        s.close()
+    for smp, rows in beds.items():
+        proj = "projA" if int(smp[1:]) % 2 else "projB"
+        with open(f"{o}/mosdepth/{proj}/{smp}.quantized.bed", "w") as fh:
+            for r in rows:
+                fh.write("\t".join(map(str, r)) + "\n")
+    with open(f"{a.resultsdir}/species_tree/species_tree_rooted.nwk", "w") as fh:
+        fh.write("((((TrepOcc:0.01,Tocc:0.01):0.02,TrepPall:0.03):0.03,Tprat:0.06):0.02,Tfrag:0.1);\n")
+    with open(f"{o}/chromosomes.tsv", "w") as fh:
+        fh.write("chrom\tname\tsubgenome\n")
+        for c, sg in chroms.items():
+            fh.write(f"{c}\tChr01_{sg}\t{sg}\n")
+
+
+if __name__ == "__main__":
+    main()

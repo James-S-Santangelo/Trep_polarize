@@ -1,12 +1,11 @@
+# est_sfs.smk (except ancestral_vcf, which uses htslib.yaml: bcftools 1.25
+# needs gsl 2.8, est-sfs 2.04 needs gsl < 2.8)
 channels:
   - conda-forge
   - bioconda
 dependencies:
-  - python=3
-  - r-base
-  - r-tidyverse
-  - r-irkernel
-  - jupyter
-  - cyvcf2
   - est-sfs=2.04
-  - tqdm
+  - htslib=1.25
+  - python=3.15
+  - numpy=2.5.5
+  - pandas=3.1.2

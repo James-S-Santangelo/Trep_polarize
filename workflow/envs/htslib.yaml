@@ -1,0 +1,12 @@
+# genomes.smk, sites.smk, outgroups.smk, cactus.smk (seqFile writer),
+# est_sfs.smk:ancestral_vcf
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - samtools=1.25
+  - bcftools=1.25
+  - htslib=1.25
+  - python=3.15
+  - numpy=2.5.5
+  - pandas=3.1.2

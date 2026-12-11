@@ -1,0 +1,99 @@
+# Test configuration: same keys as config/server.yaml, simulated data from
+# .test/build_test_data.sh, paths relative to workflow/. See README "Testing".
+
+reference: ../.test/data/reference.fa
+chromosomes_file: ../.test/data/chromosomes.tsv
+subgenomes:
+  Occ: TrepOcc
+  Pall: TrepPall
+
+panel_snp_vcf: ../.test/data/vcf/{chrom}_snps.vcf.gz
+raw_vcf: ../.test/data/raw/{chrom}_raw.vcf.gz
+mosdepth_root:
+  - ../.test/data/mosdepth
+mosdepth_suffix: .quantized.bed.gz
+mosdepth_exclude_dirs: []
+
+callable:
+  min_depth: 5
+  min_sample_frac: 0.9
+  max_total_depth: 1200
+  variant_pad: 1
+  mem_mb: 2000
+  runtime_min: 10
+
+# Not used by the test run (species tree and Cactus outputs are pre-seeded).
+assemblies:
+  Tocc: ../.test/data/Tocc.fa
+  Tprat: ../.test/data/Tprat.fa
+  Tfrag: ../.test/data/Tfrag.fa
+
+read_outgroups:
+  Tpall:
+    subgenome: Pall
+    bams:
+      - ../.test/data/reads/Tpall_1.bam
+      - ../.test/data/reads/Tpall_2.bam
+
+read_calls:
+  min_mapq: 20
+  min_baseq: 20
+  min_depth: 3
+  max_depth: 100
+  min_major_frac: 0.8
+  mem_mb: 2000
+  runtime_min: 10
+
+outgroup_sets:
+  distant:
+    Occ: [Tprat, Tfrag]
+    Pall: [Tprat, Tfrag]
+  progenitor:
+    Occ: [Tocc, Tprat, Tfrag]
+    Pall: [Tpall, Tprat, Tfrag]
+outgroup_order_check: error
+
+tree:
+  lineage: embryophyta
+  odb: odb12
+  compleasm_threads: 2
+  compleasm_mem_mb: 2000
+  compleasm_runtime_min: 10
+  align_threads: 2
+  iqtree_threads: 2
+  iqtree_model: MFP
+  seed: 42
+  root: []
+  mem_mb: 2000
+  runtime_min: 10
+
+cactus:
+  threads: 2
+  mem_mb: 4000
+  runtime_min: 10
+  work_dir: /tmp
+  extra: ""
+hal2maf:
+  out_type: norm
+  chunk_size: 100000
+  threads: 2
+  mem_mb: 2000
+  runtime_min: 10
+  extra: ""
+  max_ref_mismatch_frac: 0.0
+  parse_mem_mb: 2000
+
+est_sfs:
+  n_copies: 21
+  model: 1
+  nrandom: 2
+  chunk_size: 100000
+  mono_fraction: 1.0
+  seed: 42
+  mem_mb: 2000
+  runtime_min: 30
+
+p_cutoff: 0.9
+
+results_prefix: ../.test/results
+log_prefix: ../.test/logs

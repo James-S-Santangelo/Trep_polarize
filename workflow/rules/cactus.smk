@@ -1,105 +1,118 @@
-rule generate_cactus_seq_file:
-    input:
-        tree = rules.run_iqtree.output,
-        phyml_fasta = rules.split_tree_input_by_subgenome.output
-    output:
-        f"{CACTUS_DIR}/{{sg}}_removed/seq_file_{{sg}}Removed.txt"
-    run:
-        tree = open(input["tree"][0], "r").readlines()[0].strip()
-        refs = []
-        with open(input["phyml_fasta"][0], "r") as fin:
-            lines = fin.readlines()
-            for l in lines:
-                if l.startswith(">"):
-                    sl = l[1:].strip()
-                    refs.append(sl)
-        with open(output[0], "w") as fout:
-            fout.write(f"{tree}\n")
-            for ref in refs:
-                fout.write(f"{ref}\t{config['genomes'][ref]}\n")
+# One progressive Cactus alignment of every genome (both T. repens
+# subgenomes, assemblies used as outgroups), then one MAF per T. repens
+# chromosome with that chromosome's subgenome as reference. Outgroup sets are
+# chosen later, so adding a set never reruns Cactus.
+#
+# Cactus runs from the official image: bioconda's cactus 3.3.0 lacks the
+# taffy binaries that cactus-hal2maf calls. Inside the image, binaries run
+# locally (--binariesMode local). The Toil job store is kept on failure, and
+# a rerun with the same seqFile restarts it (--restart); a changed seqFile
+# starts over.
 
-rule run_cactus:
+CACTUS = config["cactus"]
+H2M = config["hal2maf"]
+CACTUS_IMAGE = "docker://quay.io/comparative-genomics-toolkit/cactus:v3.3.0"
+
+
+rule write_seqfile:
     input:
-        rules.generate_cactus_seq_file.output 
+        tree=rules.root_tree.output.tree,
+        fastas=[genome_fasta_path(g) for g in TREE_GENOMES],
     output:
-        f"{CACTUS_DIR}/{{sg}}_removed/cactus_{{sg}}Removed.hal"
-    log: f"{LOG_DIR}/cactus/cactus_{{sg}}Removed.log"
-    singularity: "docker://quay.io/comparative-genomics-toolkit/cactus:v2.6.11" 
-    threads: 24
+        f"{CACTUS_DIR}/seqfile.txt",
+    log:
+        f"{LOGS}/write_seqfile/write_seqfile.log",
+    conda:
+        "../envs/htslib.yaml"
     params:
-        job_store = f"{CACTUS_DIR}/{{sg}}_removed/js"
+        script=f"{workflow.basedir}/scripts/python/write_seqfile.py",
+        genomes=lambda w, input: " ".join(
+            f"--genome {g}={f}" for g, f in zip(TREE_GENOMES, input.fastas)
+        ),
     shell:
         """
-        cactus \
-            --lastzCores {threads} \
-            --consCores {threads} \
-            --logFile {log} \
-            {params.job_store} {input} {output}
+        python3 {params.script} --tree {input.tree} {params.genomes} --out {output} &>{log}
         """
 
-rule cactus_hal2maf:
+
+rule cactus:
     input:
-        rules.run_cactus.output
+        seqfile=rules.write_seqfile.output,
+        fastas=rules.write_seqfile.input.fastas,
     output:
-        f"{CACTUS_DIR}/{{sg}}_removed/cactus_{{sg}}Removed.maf"
-    log: f"{LOG_DIR}/cactus/cactus_hal2maf_{{sg}}Removed.log"
-    singularity: "docker://quay.io/comparative-genomics-toolkit/cactus:v2.6.11" 
-    threads: 16
+        hal=f"{CACTUS_DIR}/alignment.hal",
+    log:
+        f"{LOGS}/cactus/cactus.log",
+    benchmark:
+        f"{BENCH}/cactus/cactus.tsv"
+    container:
+        CACTUS_IMAGE
+    threads: CACTUS["threads"]
+    resources:
+        mem_mb=CACTUS["mem_mb"],
+        runtime=CACTUS["runtime_min"],
     params:
-        job_store = f"{CACTUS_DIR}/{{sg}}_removed/js",
-        refGenome = lambda w: "TrepO" if w.sg == "TrepP" else "TrepP"
+        js=f"{CACTUS_DIR}/jobstore",
+        work=CACTUS["work_dir"],
+        extra=CACTUS.get("extra", ""),
     shell:
         """
-        cactus-hal2maf \
-            --batchParallelHal2maf {threads} \
-            --batchParallelTaf {threads} \
-            --logFile {log} \
-            --refGenome {params.refGenome} \
-            --noAncestors \
-            --dupeMode single \
-            --filterGapCausingDupes \
-            --chunkSize 1000000 \
-            {params.job_store} {input} {output}
+        (
+            JS={params.js}
+            TAG="$JS.seqfile.md5"
+            NEW=$(md5sum {input.seqfile} | cut -d' ' -f1)
+            RESTART=""
+            if [ -d "$JS" ] && [ -f "$TAG" ] && [ "$(cat "$TAG")" = "$NEW" ]; then
+                RESTART="--restart"
+                echo "Restarting job store $JS"
+            else
+                rm -rf "$JS"
+                echo "$NEW" >"$TAG"
+            fi
+            mkdir -p {params.work}
+            cactus "$JS" {input.seqfile} {output.hal} \
+                --binariesMode local \
+                --maxCores {threads} --maxMemory {resources.mem_mb}M \
+                --workDir {params.work} $RESTART {params.extra}
+            rm -rf "$JS" "$TAG"
+            halStats {output.hal}
+        ) &>{log}
         """
 
-rule get_nucl_from_cactus_alignments:
-    input:
-        maf = rules.cactus_hal2maf.output
-    output:
-        nucl_df = temp(f"{CACTUS_DIR}/{{sg}}_removed/cactus_{{sg}}Removed_nucleotides.txt"), 
-        self_df = f"{CACTUS_DIR}/{{sg}}_removed/cactus_{{sg}}Removed_blocks_with_self_alignments.txt", 
-        dups_df = f"{CACTUS_DIR}/{{sg}}_removed/cactus_{{sg}}Removed_blocks_with_dup_alignments.txt", 
-    conda: "../envs/biopython.yaml"
-    script:
-        "../scripts/python/get_nucl_from_cactus_alignments.py"
 
-rule concat_cactus_nucleotides:
+rule hal2maf:
     input:
-        expand(rules.get_nucl_from_cactus_alignments.output, sg=["TrepO", "TrepP"])
+        hal=rules.cactus.output.hal,
     output:
-        temp(f"{CACTUS_DIR}/cactus_nucleotides.txt")
+        maf=f"{CACTUS_DIR}/maf/{{chrom}}.maf.gz",
+    log:
+        f"{LOGS}/hal2maf/{{chrom}}.log",
+    benchmark:
+        f"{BENCH}/hal2maf/{{chrom}}.tsv"
+    container:
+        CACTUS_IMAGE
+    threads: H2M["threads"]
+    resources:
+        mem_mb=lambda w, attempt: attempt * H2M["mem_mb"],
+        runtime=lambda w, attempt: attempt * H2M["runtime_min"],
+    params:
+        js=f"{CACTUS_DIR}/hal2maf_jobstores/{{chrom}}",
+        ref=lambda w: FOCAL_OF[SUBGENOME[w.chrom]],
+        out_type=H2M["out_type"],
+        chunk=H2M["chunk_size"],
+        work=CACTUS["work_dir"],
+        extra=H2M.get("extra", ""),
     shell:
         """
-        awk 'NR == 1 || FNR > 1' {input} > {output}
-        """
-
-rule split_cactus_nucl_by_chrom:
-    input:
-        rules.concat_cactus_nucleotides.output
-    output:
-        f"{CACTUS_DIR}/cactus_nucleotides/{{chrom}}_cactus_nucleotides.txt"
-    shell:
-        """
-        head -n1 {input} > {output}
-        grep {wildcards.chrom} {input} >> {output}
-        """
-
-rule cactus_done:
-    input:
-        expand(rules.split_cactus_nucl_by_chrom.output, chrom=ALL_CHROMS)
-    output:
-        f"{CACTUS_DIR}/cactus.done"
-    shell:
-        """
-        touch {output}
+        (
+            rm -rf {params.js} && mkdir -p $(dirname {params.js}) {params.work}
+            cactus-hal2maf {params.js} {input.hal} {output.maf} \
+                --refGenome {params.ref} --refSequence {wildcards.chrom} \
+                --noAncestors --outType {params.out_type} \
+                --chunkSize {params.chunk} --batchCores {threads} \
+                --maxCores {threads} --binariesMode local \
+                --workDir {params.work} {params.extra}
+            rm -rf {params.js}
+            [ "$(zcat {output.maf} | grep -c '^a' || true)" -gt 0 ]
+        ) &>{log}
         """
