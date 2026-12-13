@@ -154,6 +154,12 @@ outgroup_order_check: error     # error | warn
 tree:
   lineage: embryophyta          # compleasm lineage (compleasm list --remote)
   odb: odb12
+  # Pre-downloaded compleasm library, used offline (null = the pipeline
+  # downloads it from https://busco-data.ezlab.org). Build it elsewhere with
+  #   compleasm download -L <dir> --odb odb12 embryophyta     (compleasm 0.2.10)
+  # and copy the whole directory (lineages, placement_files, file_versions.tsv
+  # and the .done markers). EDIT
+  busco_library: /research/references/busco/compleasm_odb12
   compleasm_threads: 8
   compleasm_mem_mb: 32000
   compleasm_runtime_min: 720

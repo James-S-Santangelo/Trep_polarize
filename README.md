@@ -145,7 +145,20 @@ cd workflow
 ```
 
 Step 1 needs only the reference, the outgroup assemblies and the BUSCO
-download. The panel VCFs, mosdepth files and progenitor BAMs are checked only
+lineage library. With `tree.busco_library` set, compleasm uses that local
+copy and never touches the network (its per-run check of the remote file list
+is sent to a dead local proxy so it fails at once instead of hanging). Build
+the copy where the internet is reachable, with compleasm 0.2.10, and copy the
+whole directory to the server:
+
+```bash
+compleasm download -L compleasm_odb12 --odb odb12 embryophyta
+rsync -a compleasm_odb12/ server:/research/references/busco/compleasm_odb12/
+```
+
+This also fetches the `eukaryota` lineage and the placement files, which
+`compleasm run` otherwise downloads itself. With `busco_library: null` the
+pipeline downloads into `species_tree/busco_lineages/` instead. The panel VCFs, mosdepth files and progenitor BAMs are checked only
 by the jobs that use them, so the tree can be built before they exist; a
 full run without them stops with a message naming what is missing.
 
@@ -165,8 +178,8 @@ Before the first full run:
 - Firewall: allow `conda.anaconda.org`, `quay.io` plus the hosts it serves
   image layers from (check the error of a test
   `apptainer pull docker://quay.io/comparative-genomics-toolkit/cactus:v3.3.0`),
-  and the BUSCO data host for `compleasm download` (check its log if it
-  fails).
+  and `busco-data.ezlab.org` (HTTPS) if compleasm should download the BUSCO
+  library itself (`tree.busco_library: null`).
 
 **What reruns** (`rerun-triggers: mtime`): new outgroup sets and new
 chromosomes are new targets. Config values are not tracked, so a change

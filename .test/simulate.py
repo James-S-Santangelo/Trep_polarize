@@ -209,6 +209,17 @@ def main():
     truth.close()
     for fh in sams.values():
         fh.close()
+    # mock compleasm library (markers only: the tree stage is pre-seeded)
+    lib = f"{o}/busco_lib"
+    for d in ["embryophyta_odb12/hmms", "eukaryota_odb12/hmms", "placement_files"]:
+        os.makedirs(f"{lib}/{d}", exist_ok=True)
+    for f in ["embryophyta_odb12/scores_cutoff", "embryophyta_odb12/refseq_db.faa.gz",
+              "embryophyta_odb12.done",
+              "eukaryota_odb12.done", "placement_files.done"]:
+        open(f"{lib}/{f}", "w").close()
+    with open(f"{lib}/file_versions.tsv", "w") as fh:
+        fh.write("embryophyta_odb12\t2024-01-08\tx\tEukaryota\tlineages\n"
+                 "eukaryota_odb12\t2024-01-08\tx\tEukaryota\tlineages\n")
     # stub outgroup assemblies + table in the index_Trep_refs layout (only the
     # paths are needed: the tree and Cactus stages are pre-seeded)
     with open(f"{o}/assemblies.tsv", "w") as fh:

@@ -9,29 +9,43 @@
 
 TREE = config["tree"]
 LINEAGE = f"{TREE['lineage']}_{TREE['odb']}"
+# BUSCO lineage library: downloaded by the pipeline (tree.busco_library null;
+# needs busco-data.ezlab.org) or a pre-downloaded local copy used offline.
+BUSCO_LIB = TREE.get("busco_library")
+if BUSCO_LIB:
+    check_busco_library(BUSCO_LIB, TREE["lineage"], TREE["odb"])
+    BUSCO_LINEAGE_DIR = f"{BUSCO_LIB}/{LINEAGE}"
+else:
 
+    rule compleasm_download:
+        output:
+            directory(f"{TREE_DIR}/busco_lineages/{LINEAGE}"),
+        log:
+            f"{LOGS}/compleasm_download/{LINEAGE}.log",
+        conda:
+            "../envs/tree.yaml"
+        params:
+            lib=lambda w, output: os.path.dirname(output[0]),
+            lineage=TREE["lineage"],
+            odb=TREE["odb"],
+        shell:
+            """
+            compleasm download -L {params.lib} --odb {params.odb} {params.lineage} &>{log}
+            """
 
-rule compleasm_download:
-    output:
-        directory(f"{TREE_DIR}/busco_lineages/{LINEAGE}"),
-    log:
-        f"{LOGS}/compleasm_download/{LINEAGE}.log",
-    conda:
-        "../envs/tree.yaml"
-    params:
-        lib=lambda w, output: os.path.dirname(output[0]),
-        lineage=TREE["lineage"],
-        odb=TREE["odb"],
-    shell:
-        """
-        compleasm download -L {params.lib} --odb {params.odb} {params.lineage} &>{log}
-        """
+    BUSCO_LINEAGE_DIR = rules.compleasm_download.output[0]
 
 
 rule compleasm_run:
+    """
+    With a local library, every web request compleasm makes (it checks the
+    remote file list on each run) is sent to a dead local proxy so it fails
+    at once and compleasm uses the cached copy, instead of hanging on a
+    firewall that silently drops packets.
+    """
     input:
         fasta=genome_fasta,
-        lib=rules.compleasm_download.output[0],
+        lib=BUSCO_LINEAGE_DIR,
     output:
         markers=f"{TREE_DIR}/compleasm/{{genome}}/{LINEAGE}/gene_marker.fasta",
         summary=f"{TREE_DIR}/compleasm/{{genome}}/summary.txt",
@@ -50,8 +64,15 @@ rule compleasm_run:
         lib=lambda w, input: os.path.dirname(input.lib),
         lineage=TREE["lineage"],
         odb=TREE["odb"],
+        offline=(
+            "export https_proxy=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 "
+            "http_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 no_proxy= NO_PROXY=;"
+            if BUSCO_LIB
+            else ""
+        ),
     shell:
         """
+        {params.offline}
         compleasm run -a {input.fasta} -o {params.outdir} -t {threads} \
             -l {params.lineage} --odb {params.odb} -L {params.lib} &>{log}
         """

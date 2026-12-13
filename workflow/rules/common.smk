@@ -159,3 +159,30 @@ def bam_index(bam):
         if not os.path.exists(f"{bam}.bai") and os.path.exists(alt)
         else f"{bam}.bai"
     )
+
+
+def check_busco_library(lib, lineage, odb):
+    """
+    A pre-downloaded compleasm library must hold everything `compleasm run`
+    would otherwise fetch: file_versions.tsv, the lineage, eukaryota (always
+    loaded) and the placement files, each with its .done marker. Made by
+    `compleasm download -L <dir> --odb <odb> <lineage>` with internet access.
+    """
+    need = [
+        "file_versions.tsv",
+        f"{lineage}_{odb}/hmms",
+        f"{lineage}_{odb}/scores_cutoff",
+        f"{lineage}_{odb}.done",
+        f"eukaryota_{odb}.done",
+        "placement_files.done",
+    ]
+    missing = [n for n in need if not os.path.exists(os.path.join(lib, n))]
+    refseq = [f"{lineage}_{odb}/refseq_db.faa.gz", f"{lineage}_{odb}/refseq_db.faa"]
+    if not any(os.path.exists(os.path.join(lib, r)) for r in refseq):
+        missing.append(f"{lineage}_{odb}/refseq_db.faa(.gz)")
+    if missing:
+        raise ValueError(
+            f"tree.busco_library {lib} lacks {missing}. Build it where the "
+            f"internet is reachable with 'compleasm download -L <dir> --odb {odb} "
+            f"{lineage}' (compleasm 0.2.10) and copy the whole directory."
+        )

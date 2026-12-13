@@ -67,6 +67,7 @@ outgroup_order_check: error
 tree:
   lineage: embryophyta
   odb: odb12
+  busco_library: ../.test/data/busco_lib
   compleasm_threads: 2
   compleasm_mem_mb: 2000
   compleasm_runtime_min: 10
