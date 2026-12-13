@@ -9,7 +9,7 @@
 # The FASTA the panel and the progenitor reads were aligned to (UTM_Trep_v1.0,
 # GCA_030408175.1). Must be indexed (.fai). Panel REF alleles and the T. repens rows
 # of the alignment are both checked against it. EDIT
-reference: /research/references/trifolium/repens/GCA_030408175.1/GCA_030408175.1_UTM_Trep_v1.0_genomic.fna
+reference: /scratch/references/trifolium/repens/GCA_030408175.1/GCA_030408175.1_UTM_Trep_v1.0_genomic.fna
 
 # TSV: chrom (FASTA name), name (Chr01_Occ...), subgenome. Only listed
 # chromosomes are processed.
@@ -18,8 +18,8 @@ chromosomes_file: ../resources/chromosomes.tsv
 # Genome name given to each subgenome of the reference in the species tree and
 # the Cactus alignment (letters/digits/underscore only; no dots).
 subgenomes:
-  Occ: TrepOcc
-  Pall: TrepPall
+  Occ: TrOcc
+  Pall: TrPall
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Reference panel inputs (from clover_ref_panel)
@@ -70,7 +70,7 @@ callable:
 # assembly; columns used: accession, species_dir, prefix).
 assembly_table: ../resources/trifolium_assemblies.tsv
 # FASTA path pattern; any column of assembly_table can be used. EDIT root.
-assembly_fasta: /research/references/trifolium/{species_dir}/{accession}/{prefix}_genomic.fna
+assembly_fasta: /scratch/references/trifolium/{species_dir}/{accession}/{prefix}_genomic.fna
 # species_dir of the focal species: its assemblies can't be outgroups.
 focal_species_dir: repens
 
@@ -159,7 +159,7 @@ tree:
   #   compleasm download -L <dir> --odb odb12 embryophyta     (compleasm 0.2.10)
   # and copy the whole directory (lineages, placement_files, file_versions.tsv
   # and the .done markers). EDIT
-  busco_library: /research/references/busco/compleasm_odb12
+  busco_library: /scratch/jsantang/Trep_polarize/data/compleasm_odb12
   compleasm_threads: 8
   compleasm_mem_mb: 32000
   compleasm_runtime_min: 720
@@ -229,5 +229,5 @@ p_cutoff: 0.9
 # ──────────────────────────────────────────────────────────────────────────────
 # Output
 # ──────────────────────────────────────────────────────────────────────────────
-results_prefix: /research/projects/trifolium/Trep_polarize/results    # EDIT
-log_prefix: /research/projects/trifolium/Trep_polarize/logs           # EDIT
+results_prefix: /scratch/jsantang/Trep_polarize/results    # EDIT
+log_prefix: /scratch/jsantang//Trep_polarize/logs           # EDIT
