@@ -77,11 +77,8 @@ if _clash:
 for og, d in READ_OUTGROUPS.items():
     if d["subgenome"] not in FOCAL_OF:
         raise ValueError(f"read_outgroups.{og}.subgenome '{d['subgenome']}' unknown")
-    for b in d["bams"]:
-        if not os.path.exists(b) or not (
-            os.path.exists(f"{b}.bai") or os.path.exists(f"{b[:-4]}.bai")
-        ):
-            raise ValueError(f"read_outgroups.{og}: BAM or its index missing: {b}")
+    # BAMs and their indexes are rule inputs (read_outgroup_bases), so a
+    # missing one stops only runs that need it, not e.g. the species tree.
 
 for oset, per_sg in OUTGROUP_SETS.items():
     if not re.match(r"^[A-Za-z0-9_]+$", oset):
@@ -140,22 +137,30 @@ CACTUS_OUTGROUPS = [g for g in CACTUS_GENOMES if g not in FOCAL]
 OSETS = list(OUTGROUP_SETS)
 
 # Panel samples (from the first chromosome's VCF header) and their mosdepth
-# quantize BEDs, found once here.
-PANEL_SAMPLES = vcf_samples(config["panel_snp_vcf"].format(chrom=CHROMOSOMES[0]))
-MOSDEPTH_BEDS = find_files(
-    config["mosdepth_root"],
-    config["mosdepth_suffix"],
-    PANEL_SAMPLES,
-    config.get("mosdepth_exclude_dirs", []),
-)
-_noidx = [p for p in MOSDEPTH_BEDS.values() if not os.path.exists(f"{p}.csi")]
-if _noidx:
-    raise ValueError(f"mosdepth BEDs without .csi index: {_noidx[:10]}")
+# quantize BEDs, found once here. If they are not available yet, the error is
+# kept and raised only by the jobs that need them (callable_mask), so the
+# species tree can run before the panel is finished.
+PANEL_SAMPLES, MOSDEPTH_BEDS, PANEL_ERROR = [], {}, None
+try:
+    PANEL_SAMPLES = vcf_samples(config["panel_snp_vcf"].format(chrom=CHROMOSOMES[0]))
+    MOSDEPTH_BEDS = find_files(
+        config["mosdepth_root"],
+        config["mosdepth_suffix"],
+        PANEL_SAMPLES,
+        config.get("mosdepth_exclude_dirs", []),
+    )
+    _noidx = [p for p in MOSDEPTH_BEDS.values() if not os.path.exists(f"{p}.csi")]
+    if _noidx:
+        raise ValueError(f"mosdepth BEDs without .csi index: {_noidx[:10]}")
+except ValueError as e:
+    PANEL_ERROR = str(e)
+    print(f"WARNING: panel inputs not usable yet: {e}", file=sys.stderr)
 
 print(
     f"Chromosomes: {len(CHROMOSOMES)} ({', '.join(f'{k}: {len(v)}' for k, v in CHROMS_OF.items())}); "
     f"est-sfs chunks: {sum(len(v) for v in CHUNKS.values())}; "
-    f"panel samples: {len(PANEL_SAMPLES)}; tree genomes: {len(TREE_GENOMES)}; "
+    f"panel samples: {len(PANEL_SAMPLES) if not PANEL_ERROR else 'unavailable'}; "
+    f"tree genomes: {len(TREE_GENOMES)}; "
     f"Cactus genomes: {CACTUS_GENOMES}; "
     f"outgroup sets: {OSETS}",
     file=sys.stderr,

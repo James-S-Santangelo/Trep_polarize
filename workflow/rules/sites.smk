@@ -53,7 +53,7 @@ rule raw_variant_spans:
 
 rule callable_mask:
     input:
-        beds=[MOSDEPTH_BEDS[s] for s in PANEL_SAMPLES],
+        beds=panel_mosdepth_beds,
     output:
         npz=f"{SITES_DIR}/{{chrom}}/callable.npz",
         stats=f"{SITES_DIR}/{{chrom}}/callable_stats.tsv",

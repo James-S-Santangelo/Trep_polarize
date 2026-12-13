@@ -46,6 +46,7 @@ rule read_outgroup_bases:
     """
     input:
         bams=lambda w: READ_OUTGROUPS[w.read_og]["bams"],
+        bais=lambda w: [bam_index(b) for b in READ_OUTGROUPS[w.read_og]["bams"]],
         ref=config["reference"],
     output:
         npz=f"{OUTGROUP_DIR}/{{read_og}}/{{chrom}}.npz",

@@ -142,3 +142,20 @@ def outgroup_inputs(wildcards):
                 read_og=og, chrom=wildcards.chrom
             )
     return ins
+
+
+def panel_mosdepth_beds(wildcards):
+    """mosdepth BEDs of the panel samples; fails here if they were not found."""
+    if PANEL_ERROR:
+        raise ValueError(f"Panel inputs needed for callable sites: {PANEL_ERROR}")
+    return [MOSDEPTH_BEDS[s] for s in PANEL_SAMPLES]
+
+
+def bam_index(bam):
+    """Index path of a BAM: <bam>.bai or <stem>.bai, whichever exists."""
+    alt = f"{bam[:-4]}.bai"
+    return (
+        alt
+        if not os.path.exists(f"{bam}.bai") and os.path.exists(alt)
+        else f"{bam}.bai"
+    )

@@ -137,13 +137,19 @@ conda env create -f environment.yaml -n trep_polarize
 conda activate trep_polarize
 cd workflow
 ./run_snakemake.sh -n                              # dry run
-./run_snakemake.sh --until check_outgroup_order    # 1. species tree only
+./run_snakemake.sh check_outgroup_order           # 1. species tree only
 # 2. look at species_tree/species_tree_rooted.nwk and outgroup_order_check.tsv,
-#    set the outgroup sets (these decide which assemblies Cactus aligns)
+#    set the outgroup sets (these decide which assemblies Cactus aligns), then
+#    ./run_snakemake.sh check_outgroup_order --forcerun check_outgroup_order
 ./run_snakemake.sh                                 # 3. everything else, in tmux/screen
 ```
 
-Before the first run:
+Step 1 needs only the reference, the outgroup assemblies and the BUSCO
+download. The panel VCFs, mosdepth files and progenitor BAMs are checked only
+by the jobs that use them, so the tree can be built before they exist; a
+full run without them stops with a message naming what is missing.
+
+Before the first full run:
 - Edit the `EDIT` paths in `config/server.yaml`. These include the assembly
   root in `assembly_fasta`, the progenitor BAMs, the raw-VCF pattern, the
   mosdepth root and, if the panel used one, `callable.max_total_depth`.
