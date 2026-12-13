@@ -141,6 +141,12 @@ rule align_scos:
 
 
 rule iqtree:
+    """
+    IQ-TREE -s <dir> concatenates every file in the directory (one model, no
+    partitions), so it gets a scratch directory of symlinks to the *.fa
+    alignments only; the alignment directory also holds Snakemake's hidden
+    .snakemake_timestamp, which IQ-TREE cannot read.
+    """
     input:
         rules.align_scos.output,
     output:
@@ -158,12 +164,21 @@ rule iqtree:
         runtime=lambda w, attempt: attempt * TREE["runtime_min"],
     params:
         prefix=lambda w, output: output.tree.removesuffix(".treefile"),
+        alndir=lambda w, output: f"{os.path.dirname(output.tree)}/alignments",
         model=TREE["iqtree_model"],
         seed=TREE["seed"],
     shell:
         """
-        iqtree3 -s {input} --seqtype AA -m {params.model} -T {threads} \
-            --seed {params.seed} --prefix {params.prefix} --redo &>{log}
+        (
+            rm -rf {params.alndir} && mkdir -p {params.alndir}
+            for f in {input}/*.fa; do ln -s "$(readlink -f "$f")" {params.alndir}/; done
+            n=$(find {params.alndir} -name '*.fa' | wc -l)
+            echo "Alignments given to IQ-TREE: $n"
+            [ "$n" -gt 0 ]
+            iqtree3 -s {params.alndir} --seqtype AA -m {params.model} -T {threads} \
+                --seed {params.seed} --prefix {params.prefix} --redo
+            rm -rf {params.alndir}
+        ) &>{log}
         """
 
 
