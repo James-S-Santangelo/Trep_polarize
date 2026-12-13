@@ -31,7 +31,7 @@ rule compleasm_download:
 rule compleasm_run:
     input:
         fasta=genome_fasta,
-        lib=rules.compleasm_download.output,
+        lib=rules.compleasm_download.output[0],
     output:
         markers=f"{TREE_DIR}/compleasm/{{genome}}/{LINEAGE}/gene_marker.fasta",
         summary=f"{TREE_DIR}/compleasm/{{genome}}/summary.txt",

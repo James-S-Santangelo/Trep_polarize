@@ -57,9 +57,14 @@ def main():
     truth = open(f"{o}/truth.tsv", "w")
     truth.write("chrom\tpos\tancestral\tderived\tref\tdaf\n")
     sam_hdr = "".join(f"@SQ\tSN:{c}\tLN:{L}\n" for c in chroms)
-    sams = [open(f"{o}/reads/Tpall_{k}.sam", "w") for k in (1, 2)]
-    for k, s in enumerate(sams, 1):
-        s.write(sam_hdr + f"@RG\tID:Tpall_{k}\tSM:Tpall_{k}\n")
+    # two samples per progenitor at different coverage (per-sample depth caps)
+    read_cov = {1: 15, 2: 40}
+    sams = {}
+    for sp in ("Tocc", "Tpall"):
+        for k in (1, 2):
+            fh = open(f"{o}/reads/{sp}_{k}.sam", "w")
+            fh.write(sam_hdr + f"@RG\tID:{sp}_{k}\tSM:{sp}_{k}\n")
+            sams[(sp, k)] = fh
     beds = {s: [] for s in samples}
 
     for chrom, sg in chroms.items():
@@ -135,18 +140,19 @@ def main():
                 lab = next(f"{lo}:{hi}" for lo, hi in labels if hi == "inf" or lo <= d < hi)
                 beds[smp].append((chrom, blk * 1000, (blk + 1) * 1000, lab))
 
-        # read-based outgroup on the Pall subgenome only: progenitor + het sites
-        if sg == "Pall":
-            het = rng.random(L) < 0.002
-            other = (prog + 1) % 4
-            for k, sam in enumerate(sams, 1):
-                for r_i in range(L * 15 // 100):
-                    st = int(rng.integers(0, L - 100))
-                    hap = prog[st:st + 100].copy()
-                    h = het[st:st + 100] & (rng.random(100) < 0.5)
-                    hap[h] = other[st:st + 100][h]
-                    sq = "".join(B[hap])
-                    sam.write(f"r{k}_{chrom}_{r_i}\t0\t{chrom}\t{st + 1}\t60\t100M\t*\t0\t0\t{sq}\t{'I' * 100}\tRG:Z:Tpall_{k}\n")
+        # read-based progenitor outgroup on its own subgenome: progenitor + het sites
+        sp = "Tocc" if sg == "Occ" else "Tpall"
+        het = rng.random(L) < 0.002
+        other = (prog + 1) % 4
+        for k in (1, 2):
+            sam = sams[(sp, k)]
+            for r_i in range(L * read_cov[k] // 100):
+                st = int(rng.integers(0, L - 100))
+                hap = prog[st:st + 100].copy()
+                h = het[st:st + 100] & (rng.random(100) < 0.5)
+                hap[h] = other[st:st + 100][h]
+                sq = "".join(B[hap])
+                sam.write(f"{sp}{k}_{chrom}_{r_i}\t0\t{chrom}\t{st + 1}\t60\t100M\t*\t0\t0\t{sq}\t{'I' * 100}\tRG:Z:{sp}_{k}\n")
 
         # MAF with T. repens subgenome as reference
         refname = {"Occ": "TrepOcc", "Pall": "TrepPall"}[sg]
@@ -201,8 +207,20 @@ def main():
 
     ref_fa.close()
     truth.close()
-    for s in sams:
-        s.close()
+    for fh in sams.values():
+        fh.close()
+    # stub outgroup assemblies + table in the index_Trep_refs layout (only the
+    # paths are needed: the tree and Cactus stages are pre-seeded)
+    with open(f"{o}/assemblies.tsv", "w") as fh:
+        fh.write("accession\tgenus_dir\tspecies_dir\tprefix\torganism\n")
+        for acc, sp, asm in [("GCA_000000001.1", "occidentale", "TestOcc"),
+                             ("GCA_000000002.1", "pratense", "TestPrat"),
+                             ("GCA_000000003.1", "fragiferum", "TestFrag")]:
+            prefix = f"{acc}_{asm}"
+            os.makedirs(f"{o}/assemblies/{sp}/{acc}", exist_ok=True)
+            with open(f"{o}/assemblies/{sp}/{acc}/{prefix}_genomic.fna", "w") as fa:
+                fa.write(">stub\nACGT\n")
+            fh.write(f"{acc}\ttrifolium\t{sp}\t{prefix}\tTrifolium {sp}\n")
     for smp, rows in beds.items():
         proj = "projA" if int(smp[1:]) % 2 else "projB"
         with open(f"{o}/mosdepth/{proj}/{smp}.quantized.bed", "w") as fh:

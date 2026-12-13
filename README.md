@@ -16,16 +16,22 @@ so the sets can be compared.
    subgenomes of the panel's reference (`resources/chromosomes.tsv`) become two
    genomes (`TrepOcc`, `TrepPall`). Alignment coordinates are therefore panel
    coordinates, with no liftover, and each subgenome gets its own outgroups.
-2. **Species tree** for the Cactus guide tree and the outgroup-order check.
-   compleasm finds BUSCOs that are complete and single-copy in every genome
-   (single-copy in each subgenome despite the tetraploid genome). Each is
-   aligned with MAFFT L-INS-i and trimmed with trimAl `-automated1`, and
-   IQ-TREE 3 builds a supermatrix tree from them. The tree is then rooted
-   (`tree.root`, or at the midpoint), because Cactus no longer accepts
-   polytomies.
-3. **One Cactus alignment** of all genomes, then a MAF per chromosome
-   (`cactus-hal2maf --refGenome <subgenome> --refSequence <chrom>`). Choosing
-   outgroup sets happens downstream, so a new set never reruns Cactus.
+2. **Species tree of every outgroup assembly**, for choosing outgroups, the
+   outgroup-order check and the Cactus guide tree.
+   - Assemblies are listed by accession (`assemblies:`) and their FASTAs are
+     found through the index_Trep_refs table (`assembly_table`,
+     `assembly_fasta`); FASTAs are checked at DAG construction.
+   - compleasm finds BUSCOs complete and single-copy in every genome
+     (single-copy in each subgenome despite the tetraploid genome). Each is
+     aligned with MAFFT L-INS-i and trimmed with trimAl `-automated1`, and
+     IQ-TREE 3 builds a supermatrix tree from them.
+   - The tree is rooted (`tree.root`, or at the midpoint), because Cactus no
+     longer accepts polytomies.
+3. **One Cactus alignment** of the two subgenomes and only the assemblies
+   that an outgroup set uses (plus `cactus_extra`); every other assembly is
+   tree-only. The guide tree is the species tree pruned to those genomes,
+   with branch lengths summed over removed nodes. Then one MAF per chromosome
+   (`cactus-hal2maf --refGenome <subgenome> --refSequence <chrom>`).
 4. **Outgroup bases** at every T. repens position, stored per genome and
    looked up by **name**, never by column position:
    - Assemblies come from the MAF. MAF starts are 0-based and are converted to
@@ -35,10 +41,13 @@ so the sets can be compared.
      block where T. repens itself is duplicated is skipped.
    - Every aligned T. repens base is checked against the reference FASTA, so a
      coordinate shift fails the job (`hal2maf.max_ref_mismatch_frac`).
-   - Read-based outgroups (e.g. *T. pallescens*, which has no assembly yet)
-     come from `bcftools mpileup` allele depths on their own subgenome's
-     chromosomes. A position is called when depth and major-base fraction pass
-     `read_calls`, and multiple samples must agree.
+   - Read-based outgroups (the progenitors, from their BAMs on the T. repens
+     reference) come from `bcftools mpileup` allele depths on their own
+     subgenome's chromosomes. Each sample's base is called when its depth is
+     between `read_calls.min_depth` and `max_depth_mult` × that sample's own
+     median depth, and one base has ≥ `min_major_frac` of the reads; the
+     samples must agree. Heterozygous or disagreeing positions are missing
+     and flagged.
 5. **Sites given to est-sfs:**
    - **SNPs:** every panel SNP, with AC/AN recomputed from the genotypes.
    - **Monomorphic sites:** every *callable* non-variant position. Callable
@@ -112,7 +121,8 @@ so the sets can be compared.
 | `est_sfs/{oset}/{chrom}/chunk{k}_rates.tsv`, `_input_stats.tsv` | est-sfs log-likelihood, rates, kappa; sites, dropped SNPs, outgroup missingness |
 | `summary/polarization_summary.{pdf,tsv}` | Spectra and resolution per set × subgenome |
 | `summary/oset_agreement.tsv`, `est_sfs_rates.tsv`, `input_checks.tsv` | Agreement between sets; all rates; all input checks |
-| `species_tree/species_tree_rooted.nwk`, `outgroup_order_check.tsv`, `patristic_distances.tsv` | Guide tree and outgroup-order check |
+| `species_tree/species_tree_rooted.nwk`, `outgroup_order_check.tsv`, `patristic_distances.tsv` | Species tree of all assemblies and outgroup-order check |
+| `cactus/guide_tree_pruned.nwk`, `cactus/seqfile.txt` | Tree pruned to the Cactus genomes; Cactus seqFile |
 | `cactus/alignment.hal`, `cactus/maf/{chrom}.maf.gz` | Whole-genome alignment and per-chromosome MAFs |
 | `sites/{chrom}/sites_stats.tsv`, `callable_stats.tsv` | SNPs, callable and monomorphic counts per chromosome |
 | `outgroup_bases/{genome or read outgroup}/…_stats.tsv` | Alignment coverage, duplicates, reference check; read-call rates |
@@ -126,16 +136,21 @@ To add the annotation to a genotype VCF of the same sites:
 conda env create -f environment.yaml -n trep_polarize
 conda activate trep_polarize
 cd workflow
-./run_snakemake.sh -n      # dry run
-./run_snakemake.sh         # in tmux/screen
+./run_snakemake.sh -n                              # dry run
+./run_snakemake.sh --until check_outgroup_order    # 1. species tree only
+# 2. look at species_tree/species_tree_rooted.nwk and outgroup_order_check.tsv,
+#    set the outgroup sets (these decide which assemblies Cactus aligns)
+./run_snakemake.sh                                 # 3. everything else, in tmux/screen
 ```
 
 Before the first run:
-- Edit the `EDIT` paths in `config/server.yaml`. These include the
-  *T. occidentale* assembly, the *T. pallescens* BAM(s), the raw-VCF pattern,
-  the mosdepth root and, if the panel used one, `callable.max_total_depth`.
-- Align the *T. pallescens* reads with align_trifolium_reads to the same
-  reference first.
+- Edit the `EDIT` paths in `config/server.yaml`. These include the assembly
+  root in `assembly_fasta`, the progenitor BAMs, the raw-VCF pattern, the
+  mosdepth root and, if the panel used one, `callable.max_total_depth`.
+- Align the progenitor reads with align_trifolium_reads to UTM_Trep_v1.0
+  first.
+- `resources/trifolium_assemblies.tsv` is a copy of the index_Trep_refs table
+  (Dec 2026); replace it when that pipeline re-queries NCBI.
 - The reference needs its `.fai`, and the mosdepth BEDs their `.csi`
   (written by mosdepth).
 - Apptainer/Singularity must be on PATH for Cactus. Set
@@ -159,7 +174,8 @@ needs `--forcerun`:
 | `callable`, `est_sfs.mono_fraction` | `callable_mask` (or `build_sites` for `variant_pad`/`mono_fraction`) |
 | `read_calls` | `read_outgroup_bases` |
 | an outgroup set's members or order | delete `est_sfs/{oset}` and `ancestral_alleles/{oset}` |
-| assemblies, tree settings | `compleasm_run` (everything downstream, including Cactus, reruns) |
+| assemblies, tree settings | delete `species_tree/` (the SCO set changes) |
+| outgroup sets changing which assemblies Cactus aligns, `cactus_extra` | `write_seqfile` (Cactus reruns) |
 
 ### Resources and known limits
 
@@ -170,15 +186,16 @@ needs `--forcerun`:
   taking hours, not days. Check `benchmarks/run_est_sfs/` after the first
   chromosome and adjust `chunk_size`, `nrandom` or `runtime_min`. Two
   outgroups run roughly 10× faster than three.
-- **Cactus** with about six ~0.5–1 Gb plant genomes: allow days and
+- **Cactus** with about four to six ~0.4–1 Gb plant genomes: allow days and
   hundreds of GB of RAM (`cactus.mem_mb`). An interrupted run restarts from
   its job store when the seqFile is unchanged.
 - **Incomplete lineage sorting:** est-sfs assumes no polymorphism shared
   between the focal species and its outgroups. With a progenitor split of
   ~15–28 ka this is violated, and the bias grows with derived-allele
-  frequency. The `progenitor` vs `distant` comparison in the summary, and
-  the `read_outgroup_poly` flag (sites where the *T. pallescens* reads look
-  heterozygous or disagree), are the diagnostics.
+  frequency. The `progenitor_reads` vs `distant` comparison in the summary,
+  and the `read_outgroup_poly` flag (sites where a progenitor's reads look
+  heterozygous or the two samples disagree), are the diagnostics. The test
+  data has no shared ancestral polymorphism, so it cannot show this bias.
 - **Guide tree** branch lengths are amino-acid substitutions per site, which
   are shorter than neutral divergence. Cactus uses them only as a guide.
   Read-based outgroups are not in the tree, so their position is not
@@ -188,7 +205,7 @@ needs `--forcerun`:
   positions certain to exceed it. Panel SNPs are all kept, even the ~10%
   outside the callable mask in the test data, because they already passed
   the panel's own filters.
-- **Reference bias:** *T. pallescens* reads are mapped to the T. repens
+- **Reference bias:** progenitor reads are mapped to the T. repens
   reference, so divergent regions lose coverage and become missing.
 - **SNPs lost to subsampling** (rare variants) are polarized from the node
   posterior (`node1`), not from est-sfs's P(major ancestral).
@@ -196,7 +213,8 @@ needs `--forcerun`:
 ### Testing
 
 `.test/build_test_data.sh` simulates two 200-kb chromosomes (one per
-subgenome), 30 samples, a read-based outgroup (two BAMs), and the truth. It
+subgenome), 30 samples, two read-based progenitor outgroups (two BAMs each,
+at 15× and 40×), stub assemblies with an assembly table, and the truth. It
 pre-seeds the outputs of the species-tree and Cactus stages: compleasm needs
 a BUSCO download, and Cactus needs Apptainer. The MAFs it writes include
 minus-strand blocks, insertions, duplicated rows, duplicated-reference
@@ -211,20 +229,24 @@ snakemake --configfile ../.test/config_test.yaml --workflow-profile profiles/loc
     call_ancestral concat_ancestral_calls ancestral_vcf summarize
 ```
 
-Results (Dec 2026, all 46 jobs):
+Results (Dec 2026, all 47 jobs):
 
 | Outgroup set | Resolved SNPs | Correct among resolved | REF happened to be ancestral |
 |---|---|---|---|
-| `distant` | 87–88% | 98% | 78–81% |
-| `progenitor` | 92–99% | 99% | 78–81% |
+| `distant` | 85–89% | 98% | 78–81% |
+| `progenitor_reads` | 98–99% | 99.6% | 78–81% |
 
+- Cactus genomes were pruned to the four used by the sets; the
+  T. occidentale assembly stayed tree-only.
+- Per-sample read depth caps were 37 (15× sample) and 100 (40× sample).
 - The alignment matched the reference at every aligned base.
 - A MAF shifted by one base fails with 58% mismatches.
 - A wrong outgroup order stops the run.
 - No monomorphic site fell inside a raw variant span.
 
 `snakefmt --check` and `snakemake --lint` are clean. The species-tree and
-Cactus rules have only been dry-run, and have not yet been run on real data.
+Cactus rules have only been dry-run (full DAG: 63 jobs, `--sdm conda`
+because the sandbox has no Apptainer), not run on real data.
 
 ### Versions (checked December 2026)
 

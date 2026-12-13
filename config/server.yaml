@@ -6,10 +6,10 @@
 # ──────────────────────────────────────────────────────────────────────────────
 # T. repens reference and chromosomes
 # ──────────────────────────────────────────────────────────────────────────────
-# The FASTA the panel was called against (UTM_Trep_v1.0 haploid mapping
-# assembly). Must be indexed (.fai). Panel REF alleles and the T. repens rows
+# The FASTA the panel and the progenitor reads were aligned to (UTM_Trep_v1.0,
+# GCA_030408175.1). Must be indexed (.fai). Panel REF alleles and the T. repens rows
 # of the alignment are both checked against it. EDIT
-reference: /research/references/trifolium/repens/UTM_Trep_v1.0/GCA_030408175.1_UTM_Trep_v1.0_genomic.fna
+reference: /research/references/trifolium/repens/GCA_030408175.1/GCA_030408175.1_UTM_Trep_v1.0_genomic.fna
 
 # TSV: chrom (FASTA name), name (Chr01_Occ...), subgenome. Only listed
 # chromosomes are processed.
@@ -66,49 +66,86 @@ callable:
 # ──────────────────────────────────────────────────────────────────────────────
 # Outgroup genomes
 # ──────────────────────────────────────────────────────────────────────────────
-# Assemblies for the species tree and Cactus (name: FASTA, plain or gz).
-# Names: letters/digits/underscore, no dots. The two T. repens subgenomes are
-# added automatically from `reference`. Avoid polyploids (e.g. T. dubium). EDIT
-assemblies:
-  Tocc: /research/references/trifolium/occidentale/drTriOcci1/drTriOcci1.hap1.fa.gz   # DToL; EDIT path
-  Tprat: /research/references/trifolium/pratense/GCF_020283565.1/GCF_020283565.1_ARS_RC_1.1_genomic.fna
-  Tfrag: /research/references/trifolium/fragiferum/GCA_954870985.1/GCA_954870985.1_drTriFrag1.1_genomic.fna
+# Assembly metadata table written by index_Trep_refs (one row per NCBI
+# assembly; columns used: accession, species_dir, prefix).
+assembly_table: ../resources/trifolium_assemblies.tsv
+# FASTA path pattern; any column of assembly_table can be used. EDIT root.
+assembly_fasta: /research/references/trifolium/{species_dir}/{accession}/{prefix}_genomic.fna
+# species_dir of the focal species: its assemblies can't be outgroups.
+focal_species_dir: repens
 
-# Read-based outgroups (no assembly): BAMs aligned to `reference` with
+# Outgroup assemblies, name: accession. Names: letters/digits/underscore, no
+# dots. ALL go into the species tree; only those used by an outgroup set (plus
+# cactus_extra) are aligned by Cactus. One assembly per diploid species: hap1 /
+# reference genome; short-read assemblies (AgR T. occidentale, Daliak
+# T. subterraneum, TGAC T. pratense) and polyploids (T. dubium, T. medium) left
+# out. The two T. repens subgenomes come from `reference`.
+assemblies:
+  Tocc: GCA_964059555.1    # occidentale drTriOcci1.hap1.1 (tree only: progenitor via reads)
+  Tprat: GCA_059698395.1   # pratense HEN17-A07 hap1 (2026; same plant as ARS_RC_1.1, contig N50 16.7 vs 3.2 Mb)
+  Tfrag: GCA_954870985.1   # fragiferum drTriFrag1.1
+  Tsubt: GCA_951799995.1   # subterraneum drTriSubt1.1
+  Talex: GCA_988323785.1   # alexandrinum drTriAlex1.hap1.1
+  Tstri: GCA_964059935.1   # striatum drTriStri1.hap1.1
+  Tbocc: GCA_965615655.1   # bocconei drTriBocc1.hap1.1
+  Tisth: GCA_988240585.1   # isthmocarpum drTriIsth1.hap1.1
+  Tresu: GCA_988240615.1   # resupinatum drTriResu1.hap1.1
+  Thirt: GCA_988242195.1   # hirtum drTriHirt1.hap1.1
+  Tmich: GCA_988324175.1   # michelianum drTriMich1.hap1.1
+  Tvesi: GCA_988427015.1   # vesiculosum drTriVesi1.hap1.1
+  Thybr: GCA_988506455.1   # hybridum drTriHybr1.hap1.1
+  Tsqua: GCA_990098223.1   # squamosum drTriSqua1.hap1.1
+# Assemblies to align with Cactus even though no outgroup set uses them
+# (more genomes can help the progressive alignment, but each adds runtime).
+cactus_extra: []
+
+# Read-based outgroups: BAMs aligned to `reference` (UTM_Trep_v1.0) with
 # align_trifolium_reads. Bases are called only on chromosomes of the listed
 # subgenome. With several BAMs, samples must agree (see read_calls). EDIT
 read_outgroups:
-  Tpall:
+  Tocc_reads:
+    subgenome: Occ
+    bams:
+      - /research/projects/trifolium/align_trifolium_reads/results/progenitors/markdup/TOCC_01.markdup.bam
+      - /research/projects/trifolium/align_trifolium_reads/results/progenitors/markdup/TOCC_02.markdup.bam
+  Tpall_reads:
     subgenome: Pall
     bams:
       - /research/projects/trifolium/align_trifolium_reads/results/progenitors/markdup/TPAL_01.markdup.bam
+      - /research/projects/trifolium/align_trifolium_reads/results/progenitors/markdup/TPAL_02.markdup.bam
 
-# Per-sample base call from reads at one position: depth in [min_depth,
-# max_depth] after MAPQ/BASEQ filters, and the most common base at least
-# min_major_frac of reads (so heterozygous positions become N). Across BAMs
-# the calls must agree, else N. Positions that are heterozygous or disagree
-# are also flagged (outgroup polymorphic; reported per SNP in the output).
+# Per-sample base call from reads at one position: depth between min_depth
+# and max_depth_mult x that sample's median depth on the chromosome (capped by
+# max_depth if set) after MAPQ/BASEQ filters, and the most common base at
+# least min_major_frac of reads (so heterozygous positions become N). Across
+# BAMs the calls must agree, else N. Heterozygous or disagreeing positions are
+# also flagged (outgroup polymorphic; reported per SNP in the output).
 read_calls:
   min_mapq: 20
   min_baseq: 20
-  min_depth: 3
-  max_depth: 100
+  min_depth: 5
+  max_depth_mult: 2.5
+  max_depth: null
   min_major_frac: 0.8
-  mem_mb: 8000
+  mpileup_max_depth: 10000      # bcftools mpileup -d; must exceed any real max depth
+  mem_mb: 8000                  # ~7 bytes x samples x chromosome length + overhead
   runtime_min: 240
 
 # Outgroup sets: each is a {oset} wildcard, run through est-sfs separately so
 # results can be compared. Per subgenome, an ORDERED list of 1-3 outgroups,
 # closest first (est-sfs assumes the topology ((focal,o1),o2),o3). The order
 # of assembly outgroups is checked against the species tree; the run stops
-# if it disagrees (outgroup_order_check: warn to continue anyway).
+# if it disagrees (set the check below to warn to continue anyway).
+# PROVISIONAL: run the tree first (README "Running"), then choose the distant
+# outgroups from it. Cactus aligns the assemblies listed here.
+# 3-outgroup sets make est-sfs roughly 10x slower than 2-outgroup sets.
 outgroup_sets:
   distant:
     Occ: [Tprat, Tfrag]
     Pall: [Tprat, Tfrag]
-  progenitor:
-    Occ: [Tocc, Tprat, Tfrag]
-    Pall: [Tpall, Tprat, Tfrag]
+  progenitor_reads:
+    Occ: [Tocc_reads, Tprat, Tfrag]
+    Pall: [Tpall_reads, Tprat, Tfrag]
 outgroup_order_check: error     # error | warn
 
 # ──────────────────────────────────────────────────────────────────────────────

@@ -22,14 +22,23 @@ callable:
   mem_mb: 2000
   runtime_min: 10
 
-# Not used by the test run (species tree and Cactus outputs are pre-seeded).
+# Stub assemblies (the species-tree and Cactus outputs are pre-seeded).
+assembly_table: ../.test/data/assemblies.tsv
+assembly_fasta: ../.test/data/assemblies/{species_dir}/{accession}/{prefix}_genomic.fna
+focal_species_dir: repens
 assemblies:
-  Tocc: ../.test/data/Tocc.fa
-  Tprat: ../.test/data/Tprat.fa
-  Tfrag: ../.test/data/Tfrag.fa
+  Tocc: GCA_000000001.1
+  Tprat: GCA_000000002.1
+  Tfrag: GCA_000000003.1
+cactus_extra: []
 
 read_outgroups:
-  Tpall:
+  Tocc_reads:
+    subgenome: Occ
+    bams:
+      - ../.test/data/reads/Tocc_1.bam
+      - ../.test/data/reads/Tocc_2.bam
+  Tpall_reads:
     subgenome: Pall
     bams:
       - ../.test/data/reads/Tpall_1.bam
@@ -38,9 +47,11 @@ read_outgroups:
 read_calls:
   min_mapq: 20
   min_baseq: 20
-  min_depth: 3
-  max_depth: 100
+  min_depth: 5
+  max_depth_mult: 2.5
+  max_depth: null
   min_major_frac: 0.8
+  mpileup_max_depth: 10000
   mem_mb: 2000
   runtime_min: 10
 
@@ -48,9 +59,9 @@ outgroup_sets:
   distant:
     Occ: [Tprat, Tfrag]
     Pall: [Tprat, Tfrag]
-  progenitor:
-    Occ: [Tocc, Tprat, Tfrag]
-    Pall: [Tpall, Tprat, Tfrag]
+  progenitor_reads:
+    Occ: [Tocc_reads, Tprat, Tfrag]
+    Pall: [Tpall_reads, Tprat, Tfrag]
 outgroup_order_check: error
 
 tree:

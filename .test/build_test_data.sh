@@ -13,10 +13,10 @@ samtools faidx data/reference.fa
 for f in data/vcf/*.vcf; do bgzip -f "$f"; tabix -p vcf "$f.gz"; done
 for f in data/raw/*.vcf; do bgzip -f "$f"; done        # raw VCFs: not indexed, as upstream
 for f in data/mosdepth/*/*.bed; do bgzip -f "$f"; tabix -C -p bed "$f.gz"; done
-for k in 1 2; do
-    samtools sort -o data/reads/Tpall_$k.bam data/reads/Tpall_$k.sam
-    samtools index data/reads/Tpall_$k.bam
-    rm data/reads/Tpall_$k.sam
+for sam in data/reads/*.sam; do
+    samtools sort -o "${sam%.sam}.bam" "$sam"
+    samtools index "${sam%.sam}.bam"
+    rm "$sam"
 done
 for f in results/cactus/maf/*.maf; do gzip -f "$f"; done
 # make the pre-seeded stage outputs look up to date (rerun-triggers: mtime)

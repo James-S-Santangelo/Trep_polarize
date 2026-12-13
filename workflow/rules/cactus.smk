@@ -1,5 +1,5 @@
-# One progressive Cactus alignment of every genome (both T. repens
-# subgenomes, assemblies used as outgroups), then one MAF per T. repens
+# One progressive Cactus alignment of both T. repens subgenomes and the
+# assemblies used by any outgroup set (plus cactus_extra), then one MAF per T. repens
 # chromosome with that chromosome's subgenome as reference. Outgroup sets are
 # chosen later, so adding a set never reruns Cactus.
 #
@@ -15,29 +15,35 @@ CACTUS_IMAGE = "docker://quay.io/comparative-genomics-toolkit/cactus:v3.3.0"
 
 
 rule write_seqfile:
+    """
+    Cactus seqFile: the species tree pruned to the Cactus genomes (branch
+    lengths summed over removed nodes; still rooted and bifurcating).
+    """
     input:
         tree=rules.root_tree.output.tree,
-        fastas=[genome_fasta_path(g) for g in TREE_GENOMES],
+        fastas=[genome_fasta_path(g) for g in CACTUS_GENOMES],
     output:
-        f"{CACTUS_DIR}/seqfile.txt",
+        seqfile=f"{CACTUS_DIR}/seqfile.txt",
+        tree=f"{CACTUS_DIR}/guide_tree_pruned.nwk",
     log:
         f"{LOGS}/write_seqfile/write_seqfile.log",
     conda:
-        "../envs/htslib.yaml"
+        "../envs/tree.yaml"
     params:
         script=f"{workflow.basedir}/scripts/python/write_seqfile.py",
         genomes=lambda w, input: " ".join(
-            f"--genome {g}={f}" for g, f in zip(TREE_GENOMES, input.fastas)
+            f"--genome {g}={f}" for g, f in zip(CACTUS_GENOMES, input.fastas)
         ),
     shell:
         """
-        python3 {params.script} --tree {input.tree} {params.genomes} --out {output} &>{log}
+        python3 {params.script} --tree {input.tree} {params.genomes} \
+            --out {output.seqfile} --pruned-tree {output.tree} &>{log}
         """
 
 
 rule cactus:
     input:
-        seqfile=rules.write_seqfile.output,
+        seqfile=rules.write_seqfile.output.seqfile,
         fastas=rules.write_seqfile.input.fastas,
     output:
         hal=f"{CACTUS_DIR}/alignment.hal",

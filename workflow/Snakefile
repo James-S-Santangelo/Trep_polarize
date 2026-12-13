@@ -45,7 +45,25 @@ _absent = [c for c in chrom_table["chrom"] if c not in REF_LENGTHS]
 if _absent:
     raise ValueError(f"Chromosomes not in {config['reference']}.fai: {_absent}")
 
-ASSEMBLIES = dict(config["assemblies"])
+# Outgroup assemblies: name -> accession, resolved to FASTA paths through the
+# assembly table written by index_Trep_refs.
+asm_table = pd.read_table(
+    config["assembly_table"], sep="\t", dtype=str, keep_default_na=False
+)
+if asm_table["accession"].duplicated().any():
+    raise ValueError(f"Duplicated accessions in {config['assembly_table']}")
+asm_rows = asm_table.set_index("accession")
+ASSEMBLIES = {}
+for name, acc in config["assemblies"].items():
+    if acc not in asm_rows.index:
+        raise ValueError(f"assemblies.{name}: {acc} not in {config['assembly_table']}")
+    row = asm_rows.loc[acc]
+    if row["species_dir"] == config["focal_species_dir"]:
+        raise ValueError(f"assemblies.{name}: {acc} is the focal species")
+    path = config["assembly_fasta"].format(accession=acc, **row.to_dict())
+    if not os.path.exists(path):
+        raise ValueError(f"assemblies.{name}: FASTA not found: {path}")
+    ASSEMBLIES[name] = path
 READ_OUTGROUPS = dict(config.get("read_outgroups") or {})
 OUTGROUP_SETS = dict(config["outgroup_sets"])
 
@@ -111,6 +129,14 @@ SUBGENOME = dict(zip(chrom_table["chrom"], chrom_table["subgenome"]))
 CHROMS_OF = {sg: [c for c in CHROMOSOMES if SUBGENOME[c] == sg] for sg in FOCAL_OF}
 CHUNKS = {c: chunk_ids(REF_LENGTHS[c], EST["chunk_size"]) for c in CHROMOSOMES}
 TREE_GENOMES = sorted(FOCAL) + sorted(ASSEMBLIES)
+# Cactus aligns only the genomes the outgroup sets use (plus cactus_extra);
+# the rest are in the species tree only (outgroup choice, order check).
+_used = {og for d in OUTGROUP_SETS.values() for ogs in d.values() for og in ogs}
+_extra = set(config.get("cactus_extra") or [])
+if _extra - set(ASSEMBLIES):
+    raise ValueError(f"cactus_extra not in assemblies: {_extra - set(ASSEMBLIES)}")
+CACTUS_GENOMES = sorted(FOCAL) + sorted((_used | _extra) & set(ASSEMBLIES))
+CACTUS_OUTGROUPS = [g for g in CACTUS_GENOMES if g not in FOCAL]
 OSETS = list(OUTGROUP_SETS)
 
 # Panel samples (from the first chromosome's VCF header) and their mosdepth
@@ -130,6 +156,7 @@ print(
     f"Chromosomes: {len(CHROMOSOMES)} ({', '.join(f'{k}: {len(v)}' for k, v in CHROMS_OF.items())}); "
     f"est-sfs chunks: {sum(len(v) for v in CHUNKS.values())}; "
     f"panel samples: {len(PANEL_SAMPLES)}; tree genomes: {len(TREE_GENOMES)}; "
+    f"Cactus genomes: {CACTUS_GENOMES}; "
     f"outgroup sets: {OSETS}",
     file=sys.stderr,
 )

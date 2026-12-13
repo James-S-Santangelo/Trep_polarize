@@ -27,7 +27,7 @@ rule maf_outgroup_bases:
         script=f"{workflow.basedir}/scripts/python/maf_to_bases.py",
         length=lambda w: REF_LENGTHS[w.chrom],
         ref_genome=lambda w: FOCAL_OF[SUBGENOME[w.chrom]],
-        genomes=" ".join(sorted(ASSEMBLIES)),
+        genomes=" ".join(CACTUS_OUTGROUPS),
         max_mis=H2M["max_ref_mismatch_frac"],
     shell:
         """
@@ -66,18 +66,19 @@ rule read_outgroup_bases:
         mapq=RC["min_mapq"],
         baseq=RC["min_baseq"],
         min_dp=RC["min_depth"],
-        max_dp=RC["max_depth"],
+        mult=RC["max_depth_mult"],
+        cap=f"--max-depth {RC['max_depth']}" if RC.get("max_depth") else "",
         frac=RC["min_major_frac"],
-        # mpileup's own per-file depth cap must not bind before max_depth
-        cap=lambda w: 10 * RC["max_depth"],
+        # mpileup's own per-file depth cap: generous, the script applies the real one
+        mp_cap=RC.get("mpileup_max_depth", 10000),
     shell:
         """
         (bcftools mpileup -f {input.ref} -r {wildcards.chrom} -a FORMAT/AD -I \
-            -q {params.mapq} -Q {params.baseq} -d {params.cap} -Ou {input.bams} \
+            -q {params.mapq} -Q {params.baseq} -d {params.mp_cap} -Ou {input.bams} \
             | bcftools query -f '%POS\\t%REF\\t%ALT[\\t%AD]\\n' \
             | python3 {params.script} --chrom {wildcards.chrom} \
                 --length {params.length} --n-samples {params.n} \
-                --min-depth {params.min_dp} --max-depth {params.max_dp} \
+                --min-depth {params.min_dp} --max-depth-mult {params.mult} {params.cap} \
                 --min-major-frac {params.frac} \
                 --out {output.npz} --stats {output.stats}) &>{log}
         """
