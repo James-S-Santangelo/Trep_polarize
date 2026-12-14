@@ -167,6 +167,8 @@ rule iqtree:
         alndir=lambda w, output: f"{os.path.dirname(output.tree)}/alignments",
         model=TREE["iqtree_model"],
         seed=TREE["seed"],
+        boot=f"-B {TREE['ufboot']}" if TREE.get("ufboot") else "",
+        extra=TREE.get("iqtree_extra", ""),
     shell:
         """
         (
@@ -176,7 +178,8 @@ rule iqtree:
             echo "Alignments given to IQ-TREE: $n"
             [ "$n" -gt 0 ]
             iqtree3 -s {params.alndir} --seqtype AA -m {params.model} -T {threads} \
-                --seed {params.seed} --prefix {params.prefix} --redo
+                --seed {params.seed} {params.boot} {params.extra} \
+                --prefix {params.prefix} --redo
             rm -rf {params.alndir}
         ) &>{log}
         """
@@ -187,6 +190,7 @@ rule root_tree:
         rules.iqtree.output.tree,
     output:
         tree=f"{TREE_DIR}/species_tree_rooted.nwk",
+        support=f"{TREE_DIR}/species_tree_rooted_support.nwk",
         distances=f"{TREE_DIR}/patristic_distances.tsv",
     log:
         f"{LOGS}/root_tree/root_tree.log",
@@ -198,7 +202,8 @@ rule root_tree:
     shell:
         """
         python3 {params.script} --tree {input} --root {params.root} \
-            --out {output.tree} --distances {output.distances} &>{log}
+            --out {output.tree} --support-tree {output.support} \
+            --distances {output.distances} &>{log}
         """
 
 

@@ -4,7 +4,8 @@ ROLE_COLOURS <- c(focal = "#B03A2E", cactus = "#1F618D", tree_only = "grey45")
 
 # Phylogram with coloured tip labels ("name  species  [roles]") and a scale bar.
 draw_genome_tree <- function(tree, labels, roles, focal, cactus, main, sub,
-                             read_ogs = character()) {
+                             read_ogs = character(), support_name = NULL) {
+  sup <- tree$node.label
   tips <- tree$tip.label
   cat_of <- ifelse(tips %in% focal, "focal",
                    ifelse(tips %in% cactus, "cactus", "tree_only"))
@@ -17,6 +18,19 @@ draw_genome_tree <- function(tree, labels, roles, focal, cactus, main, sub,
   plot.phylo(tree, tip.color = ROLE_COLOURS[cat_of], cex = 0.8, underscore = TRUE,
              label.offset = 0.0005, no.margin = FALSE,
              x.lim = c(0, max(node.depth.edgelength(tree)) * 2.6))
+  if (!is.null(sup) && any(nzchar(sup))) {
+    # branch support at each internal node (= the branch above it); first
+    # number of "a/b" labels decides the colour
+    v <- suppressWarnings(as.numeric(gsub("/.*", "", sup)))
+    show <- nzchar(sup) & !is.na(sup)
+    nodes <- Ntip(tree) + seq_along(sup)
+    nodelabels(sup[show], node = nodes[show], frame = "none", adj = c(1.15, -0.4),
+               cex = 0.65, col = ifelse(!is.na(v[show]) & v[show] < 95, "#C0392B", "grey20"))
+    if (!is.null(support_name)) {
+      mtext(paste0("Node labels: ", support_name, " (%) for the clade to the right of the label; red < 95"),
+            side = 1, line = 2, adj = 0, cex = 0.7)
+    }
+  }
   add.scale.bar(cex = 0.7)
   mtext("amino-acid substitutions / site", side = 1, line = 1, adj = 0, cex = 0.7)
   title(main = main, cex.main = 1)

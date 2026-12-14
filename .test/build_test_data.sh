@@ -20,7 +20,6 @@ for sam in data/reads/*.sam; do
 done
 for f in results/cactus/maf/*.maf; do gzip -f "$f"; done
 # make the pre-seeded stage outputs look up to date (rerun-triggers: mtime)
-touch results/species_tree/iqtree/scos.iqtree results/species_tree/sco_stats.tsv \
-    results/species_tree/species_tree_rooted.nwk results/species_tree/patristic_distances.tsv \
-    results/cactus/maf/*.maf.gz
+touch results/species_tree/sco_stats.tsv results/species_tree/iqtree/scos.treefile \
+    results/species_tree/iqtree/scos.iqtree results/cactus/maf/*.maf.gz
 echo "Test data in .test/data"

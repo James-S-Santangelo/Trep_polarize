@@ -74,6 +74,8 @@ tree:
   align_threads: 2
   iqtree_threads: 2
   iqtree_model: MFP
+  ufboot: 1000
+  iqtree_extra: ""
   seed: 42
   root: []
   mem_mb: 2000

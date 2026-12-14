@@ -167,6 +167,8 @@ tree:
   align_threads: 16             # parallel MAFFT-linsi + trimAl over SCOs
   iqtree_threads: 8
   iqtree_model: MFP             # IQ-TREE -m
+  ufboot: 1000                  # IQ-TREE -B ultrafast bootstrap replicates (>= 1000; null = none)
+  iqtree_extra: ""              # e.g. "--bnni" (UFBoot under model violation) or "--alrt 1000"
   seed: 42
   # Tips to root the Cactus guide tree on (Cactus no longer accepts
   # polytomies). Empty = midpoint rooting.

@@ -11,7 +11,7 @@
 
 rule plot_species_tree:
     input:
-        tree=rules.root_tree.output.tree,
+        tree=rules.root_tree.output.support,
         iqtree=rules.iqtree.output.iqtree,
         distances=rules.root_tree.output.distances,
         check=rules.check_outgroup_order.output,
@@ -31,6 +31,7 @@ rule plot_species_tree:
             og: f"{d['subgenome']} progenitor, {len(d['bams'])} BAM(s)"
             for og, d in READ_OUTGROUPS.items()
         },
+        support_name="UFBoot" if TREE.get("ufboot") else "support",
         root_desc=(
             f"on {', '.join(TREE['root'])}" if TREE.get("root") else "at the midpoint"
         ),

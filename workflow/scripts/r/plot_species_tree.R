@@ -17,6 +17,7 @@ focal <- unlist(snakemake@params[["focal"]])
 cactus <- unlist(snakemake@params[["cactus"]])
 read_ogs <- unlist(snakemake@params[["read_outgroups"]])
 root_desc <- snakemake@params[["root_desc"]]
+support_name <- snakemake@params[["support_name"]]
 
 tree <- read.tree(snakemake@input[["tree"]])
 iq <- readLines(snakemake@input[["iqtree"]], warn = FALSE)
@@ -37,7 +38,7 @@ draw_genome_tree(
     if (!is.na(model)) paste("model", model),
     paste("rooted", root_desc)
   ), collapse = "; "),
-  read_ogs = read_ogs
+  read_ogs = read_ogs, support_name = support_name
 )
 
 # ── Page 2: patristic distances ──────────────────────────────────────────────
