@@ -32,8 +32,9 @@ so the sets can be compared.
      says little about gene-tree discordance (incomplete lineage sorting).
    - Gene-tree discordance is measured separately: one IQ-TREE tree per SCO
      (ModelFinder per locus, aBayes support), gene and likelihood site
-     concordance factors (gCF, sCF; species-tree model and branch lengths
-     fixed) on the species tree, and wASTRAL (weighted by aBayes and branch
+     concordance factors (gCF, sCF; species-tree topology and model, with
+     branch lengths re-estimated because IQ-TREE cannot fix them under
+     FreeRate +R models) on the species tree, and wASTRAL (weighted by aBayes and branch
      length) both as its own species-tree search and scoring the
      concatenated topology (quartet frequencies, local PP, coalescent-unit
      branch lengths). All supports are joined onto the rooted tree by

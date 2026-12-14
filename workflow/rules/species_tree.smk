@@ -269,8 +269,10 @@ rule locus_trees:
 rule concordance_factors:
     """
     Gene (gCF, from the locus trees) and site (likelihood-based sCF, from the
-    concatenated alignment with the species-tree model and branch lengths
-    fixed) concordance factors for every branch of the IQ-TREE species tree.
+    concatenated alignment with the species-tree topology and model; branch
+    lengths and model parameters are re-estimated, because IQ-TREE cannot fix
+    branch lengths under FreeRate (+R) models) concordance factors for every
+    branch of the IQ-TREE species tree.
     """
     input:
         tree=rules.iqtree.output.tree,
@@ -308,7 +310,7 @@ rule concordance_factors:
             echo "Species-tree model: $M"
             [ -n "$M" ]
             iqtree3 -t {input.tree} --gcf {input.loci} --prefix {params.gcf} --redo
-            iqtree3 -te {input.tree} -s {params.aln} --seqtype AA -m "$M" -blfix \
+            iqtree3 -te {input.tree} -s {params.aln} --seqtype AA -m "$M" \
                 --scfl {params.quartets} -T {threads} --seed {params.seed} \
                 --prefix {params.scf} --redo
             rm -rf {params.aln}
