@@ -209,6 +209,10 @@ Before the first full run:
   `apptainer pull docker://quay.io/comparative-genomics-toolkit/cactus:v3.3.0`),
   and `busco-data.ezlab.org` (HTTPS) if compleasm should download the BUSCO
   library itself (`tree.busco_library: null`).
+- Without access to quay.io, pull the Cactus image where it is reachable
+  (`apptainer pull cactus_v3.3.0.sif docker://quay.io/comparative-genomics-toolkit/cactus:v3.3.0`),
+  copy the `.sif` to the server and set `cactus.image` to its path (optional
+  key; unset = pull from quay.io). The `.sif` must be under a bound path.
 
 **What reruns** (`rerun-triggers: mtime`): new outgroup sets and new
 chromosomes are new targets. Config values are not tracked, so a change

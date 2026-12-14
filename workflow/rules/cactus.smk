@@ -7,11 +7,17 @@
 # taffy binaries that cactus-hal2maf calls. Inside the image, binaries run
 # locally (--binariesMode local). The Toil job store is kept on failure, and
 # a rerun with the same seqFile restarts it (--restart); a changed seqFile
-# starts over.
+# starts over. cactus.image may name a local .sif of the same image (pulled
+# elsewhere when the server cannot reach quay.io); Snakemake uses a local path
+# as is, without pulling.
 
 CACTUS = config["cactus"]
 H2M = config["hal2maf"]
-CACTUS_IMAGE = "docker://quay.io/comparative-genomics-toolkit/cactus:v3.3.0"
+CACTUS_IMAGE = (
+    CACTUS.get("image") or "docker://quay.io/comparative-genomics-toolkit/cactus:v3.3.0"
+)
+if not CACTUS_IMAGE.startswith("docker://") and not os.path.exists(CACTUS_IMAGE):
+    raise ValueError(f"cactus.image: file not found: {CACTUS_IMAGE}")
 
 
 rule write_seqfile:
