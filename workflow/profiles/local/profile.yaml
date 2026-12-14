@@ -13,6 +13,10 @@ rerun-incomplete: True
 printshellcmds: False
 software-deployment-method: [conda, apptainer]   # apptainer: Cactus image
 # Bind the data trees so the Cactus container sees the genomes and results. EDIT
-apptainer-args: "--bind /archive,/scratch,/home"
+# Never bind all of /home: the Cactus image installs cactus under
+# /home/cactus, and a /home bind hides it ("cactus: command not found").
+# Bind a subdirectory (e.g. /home/<site>/<user>) if inputs live under /home.
+# The image file itself needs no bind.
+apptainer-args: "--bind /archive,/scratch"
 conda-cleanup-pkgs: cache
 rerun-triggers: mtime

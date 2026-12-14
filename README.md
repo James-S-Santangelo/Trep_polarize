@@ -203,7 +203,8 @@ Before the first full run:
   (written by mosdepth).
 - Apptainer/Singularity must be on PATH for Cactus. Set
   `apptainer-args: --bind ...` in `workflow/profiles/local/profile.yaml` to
-  cover the genome and results paths.
+  cover the genome and results paths. Never bind all of `/home`: the Cactus
+  image installs `cactus` under `/home/cactus`, and the bind hides it.
 - Firewall: allow `conda.anaconda.org`, `quay.io` plus the hosts it serves
   image layers from (check the error of a test
   `apptainer pull docker://quay.io/comparative-genomics-toolkit/cactus:v3.3.0`),
