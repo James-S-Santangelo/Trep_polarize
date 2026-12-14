@@ -93,6 +93,7 @@ hal2maf:
   runtime_min: 10
   extra: ""
   max_ref_mismatch_frac: 0.0
+  qc_window_bp: 20000             # window for alignment QC (coverage, divergence along chromosomes)
   parse_mem_mb: 2000
 
 est_sfs:

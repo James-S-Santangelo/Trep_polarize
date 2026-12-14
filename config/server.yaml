@@ -132,10 +132,11 @@ read_calls:
   runtime_min: 240
 
 # Outgroup sets: each is a {oset} wildcard, run through est-sfs separately so
-# results can be compared. Per subgenome, an ORDERED list of 1-3 outgroups,
-# closest first (est-sfs assumes the topology ((focal,o1),o2),o3). The order
-# of assembly outgroups is checked against the species tree; the run stops
-# if it disagrees (set the check below to warn to continue anyway).
+# results can be compared. Per subgenome, a list of 1-3 outgroups. est-sfs
+# assumes the unrooted topology ((focal,o1),o2),o3: o1 must be sister to the
+# focal subgenome among the listed outgroups; o2/o3 order does not matter.
+# This is checked against the species tree; the run stops if it disagrees
+# (set the check below to warn to continue anyway).
 # PROVISIONAL: run the tree first (README "Running"), then choose the distant
 # outgroups from it. Cactus aligns the assemblies listed here.
 # 3-outgroup sets make est-sfs roughly 10x slower than 2-outgroup sets.
@@ -195,6 +196,7 @@ hal2maf:
   # Fail if more than this fraction of aligned T. repens bases disagree with
   # the reference FASTA (guards against coordinate shifts).
   max_ref_mismatch_frac: 0.001
+  qc_window_bp: 1000000             # window for alignment QC (coverage, divergence along chromosomes)
   parse_mem_mb: 16000
 
 # ──────────────────────────────────────────────────────────────────────────────

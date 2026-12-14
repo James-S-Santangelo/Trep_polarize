@@ -55,6 +55,8 @@ def main():
     ap.add_argument("--max-ref-mismatch-frac", type=float, default=0.001)
     ap.add_argument("--out", required=True)
     ap.add_argument("--stats", required=True)
+    ap.add_argument("--windows", required=True, help="per-window QC TSV")
+    ap.add_argument("--window-size", type=int, default=1000000)
     a = ap.parse_args()
 
     L = a.length
@@ -147,10 +149,41 @@ def main():
             "chrom": a.chrom, "genome": g, "metric": "outgroup",
             "aligned_bases": int((arr[g] > 0).sum()),
             "frac_of_ref_acgt": (arr[g] > 0).sum() / max((seq > 0).sum(), 1),
-            "compared": np.nan, "mismatches": np.nan, "mismatch_frac": np.nan,
+            # outgroup vs T. repens reference base at aligned positions:
+            # raw divergence (no multiple-hit correction), for QC only
+            "compared": int(((arr[g] > 0) & (seq > 0)).sum()),
+            "mismatches": int(((arr[g] > 0) & (seq > 0) & (arr[g] != seq)).sum()),
+            "mismatch_frac": (((arr[g] > 0) & (seq > 0) & (arr[g] != seq)).sum()
+                              / max(((arr[g] > 0) & (seq > 0)).sum(), 1)),
             "dup_blocks": dup_blocks[g], "dup_masked_bases": np.nan, "conflicts": conflict[g],
         })
     pd.DataFrame(rows).to_csv(a.stats, sep="\t", index=False)
+
+    # Per-window QC: fraction of reference A/C/G/T positions with a base from
+    # each genome, and raw divergence from the reference at those positions.
+    starts = np.arange(0, L, a.window_size)
+    acgt = seq > 0
+    def wsum(x):
+        return np.add.reduceat(x.astype(np.int64), starts)
+    n_acgt = wsum(acgt)
+    win = []
+    tracks = {a.ref_genome: (ref_seen & acgt & ~refdup, None)}
+    for g in a.genomes:
+        al = (arr[g] > 0) & acgt
+        tracks[g] = (al, al & (arr[g] != seq))
+    for g, (al, diff) in tracks.items():
+        n_al = wsum(al)
+        n_diff = wsum(diff) if diff is not None else np.full(len(starts), np.nan)
+        for i, st in enumerate(starts):
+            win.append({
+                "chrom": a.chrom, "start": int(st), "end": int(min(st + a.window_size, L)),
+                "genome": g, "role": "reference" if g == a.ref_genome else "outgroup",
+                "ref_acgt": int(n_acgt[i]), "aligned": int(n_al[i]),
+                "aligned_frac": n_al[i] / n_acgt[i] if n_acgt[i] else np.nan,
+                "mismatches": n_diff[i],
+                "mismatch_frac": n_diff[i] / n_al[i] if n_al[i] else np.nan,
+            })
+    pd.DataFrame(win).to_csv(a.windows, sep="\t", index=False)
     if unknown:
         log(f"Ignored genomes not requested: {sorted(unknown)}")
     if mis_frac > a.max_ref_mismatch_frac:

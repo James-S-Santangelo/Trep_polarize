@@ -1,9 +1,66 @@
-# Diagnostics across outgroup sets: resolution rates, derived-allele
+# Reports. plot_species_tree is part of the tree-only first step (target it
+# directly); plot_cactus_qc needs the Cactus alignment and the MAF parsing.
+#
+# Diagnostics across outgroup sets (summarize): resolution rates, derived-allele
 # frequency spectra of the polarized SNPs (an excess at high derived
 # frequency is the signature of misorientation, e.g. from incomplete lineage
 # sorting with a progenitor outgroup), est-sfs's unfolded SFS, agreement
 # between sets, per-chunk rate estimates, and the input checks (callable
 # fraction, outgroup coverage, reference check of the alignment).
+
+
+rule plot_species_tree:
+    input:
+        tree=rules.root_tree.output.tree,
+        iqtree=rules.iqtree.output.iqtree,
+        distances=rules.root_tree.output.distances,
+        check=rules.check_outgroup_order.output,
+        sco_stats=rules.sco_fastas.output.stats,
+    output:
+        pdf=f"{TREE_DIR}/species_tree.pdf",
+    log:
+        f"{LOGS}/plot_species_tree/plot_species_tree.log",
+    conda:
+        "../envs/summary.yaml"
+    params:
+        labels=GENOME_LABEL,
+        roles=GENOME_ROLES,
+        focal=sorted(FOCAL),
+        cactus=CACTUS_GENOMES,
+        read_outgroups={
+            og: f"{d['subgenome']} progenitor, {len(d['bams'])} BAM(s)"
+            for og, d in READ_OUTGROUPS.items()
+        },
+        root_desc=(
+            f"on {', '.join(TREE['root'])}" if TREE.get("root") else "at the midpoint"
+        ),
+    script:
+        "../scripts/r/plot_species_tree.R"
+
+
+rule plot_cactus_qc:
+    input:
+        guide_tree=rules.write_seqfile.output.tree,
+        distances=rules.root_tree.output.distances,
+        stats=expand(rules.maf_outgroup_bases.output.stats, chrom=CHROMOSOMES),
+        windows=expand(rules.maf_outgroup_bases.output.windows, chrom=CHROMOSOMES),
+    output:
+        pdf=f"{SUMMARY_DIR}/cactus_qc.pdf",
+        tsv=f"{SUMMARY_DIR}/cactus_qc.tsv",
+    log:
+        f"{LOGS}/plot_cactus_qc/plot_cactus_qc.log",
+    conda:
+        "../envs/summary.yaml"
+    resources:
+        mem_mb=lambda w, attempt: attempt * 8000,
+    params:
+        labels=GENOME_LABEL,
+        roles=GENOME_ROLES,
+        focal_of=FOCAL_OF,
+        subgenome=SUBGENOME,
+        chrom_name=CHROM_NAME,
+    script:
+        "../scripts/r/plot_cactus_qc.R"
 
 
 rule summarize:

@@ -239,6 +239,15 @@ def main():
                 fh.write("\t".join(map(str, r)) + "\n")
     with open(f"{a.resultsdir}/species_tree/species_tree_rooted.nwk", "w") as fh:
         fh.write("((((TrepOcc:0.01,Tocc:0.01):0.02,TrepPall:0.03):0.03,Tprat:0.06):0.02,Tfrag:0.1);\n")
+    # other tree-stage outputs used by the reports (distances from the tree above)
+    with open(f"{a.resultsdir}/species_tree/patristic_distances.tsv", "w") as fh:
+        fh.write("tip1\ttip2\tdistance\nTfrag\tTocc\t0.180000\nTfrag\tTprat\t0.180000\nTfrag\tTrepOcc\t0.180000\nTfrag\tTrepPall\t0.180000\nTocc\tTprat\t0.120000\nTocc\tTrepOcc\t0.020000\nTocc\tTrepPall\t0.060000\nTprat\tTrepOcc\t0.120000\nTprat\tTrepPall\t0.120000\nTrepOcc\tTrepPall\t0.060000\n")
+    os.makedirs(f"{a.resultsdir}/species_tree/iqtree", exist_ok=True)
+    with open(f"{a.resultsdir}/species_tree/iqtree/scos.iqtree", "w") as fh:
+        fh.write("Input data: 5 sequences with 720000 amino-acid sites\n"
+                 "Best-fit model according to BIC: Q.plant+I+R4\n")
+    with open(f"{a.resultsdir}/species_tree/sco_stats.tsv", "w") as fh:
+        fh.write("genome\tsingle_copy_buscos\nTrepOcc\t1500\nshared_by_all\t1352\n")
     with open(f"{o}/chromosomes.tsv", "w") as fh:
         fh.write("chrom\tname\tsubgenome\n")
         for c, sg in chroms.items():

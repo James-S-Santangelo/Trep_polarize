@@ -65,8 +65,11 @@ so the sets can be compared.
      same number of copies at every site. SNPs with AN < n are dropped. The
      default n is odd (201), so major and minor counts can't tie.
    - Monomorphic sites get n copies of REF.
-   - Outgroups are written closest first, as est-sfs's model
-     ((focal, o1), o2), o3 requires.
+   - Outgroups are written in the configured order. est-sfs's model is the
+     unrooted tree ((focal, o1), o2), o3, so o1 must be the outgroup that is
+     sister to the focal subgenome among those listed; o2 and o3 (or the two
+     outgroups of a 2-outgroup set) can be in either order. The order check
+     tests exactly this on the species tree.
    - Chunking keeps the true ratio of monomorphic sites to SNPs while
      letting est-sfs run in parallel. Its runtime grows with both the number
      of sites and n (see limits). Each chunk estimates its own rates, and the
@@ -121,7 +124,9 @@ so the sets can be compared.
 | `est_sfs/{oset}/{chrom}/chunk{k}_rates.tsv`, `_input_stats.tsv` | est-sfs log-likelihood, rates, kappa; sites, dropped SNPs, outgroup missingness |
 | `summary/polarization_summary.{pdf,tsv}` | Spectra and resolution per set × subgenome |
 | `summary/oset_agreement.tsv`, `est_sfs_rates.tsv`, `input_checks.tsv` | Agreement between sets; all rates; all input checks |
+| `species_tree/species_tree.pdf` | Species tree with each genome's role (focal, aligned by Cactus with its positions in the outgroup sets, tree only), patristic-distance heatmap, outgroup-order check |
 | `species_tree/species_tree_rooted.nwk`, `outgroup_order_check.tsv`, `patristic_distances.tsv` | Species tree of all assemblies and outgroup-order check |
+| `summary/cactus_qc.{pdf,tsv}` | Alignment QC: guide tree; per-genome coverage of each subgenome; raw divergence from T. repens vs species-tree distance (should rise together); coverage and divergence along every chromosome (`hal2maf.qc_window_bp` windows); reference check |
 | `cactus/guide_tree_pruned.nwk`, `cactus/seqfile.txt` | Tree pruned to the Cactus genomes; Cactus seqFile |
 | `cactus/alignment.hal`, `cactus/maf/{chrom}.maf.gz` | Whole-genome alignment and per-chromosome MAFs |
 | `sites/{chrom}/sites_stats.tsv`, `callable_stats.tsv` | SNPs, callable and monomorphic counts per chromosome |
@@ -137,10 +142,10 @@ conda env create -f environment.yaml -n trep_polarize
 conda activate trep_polarize
 cd workflow
 ./run_snakemake.sh -n                              # dry run
-./run_snakemake.sh check_outgroup_order           # 1. species tree only
-# 2. look at species_tree/species_tree_rooted.nwk and outgroup_order_check.tsv,
-#    set the outgroup sets (these decide which assemblies Cactus aligns), then
-#    ./run_snakemake.sh check_outgroup_order --forcerun check_outgroup_order
+./run_snakemake.sh plot_species_tree              # 1. species tree only
+# 2. look at species_tree/species_tree.pdf, set the outgroup sets (these decide
+#    which assemblies Cactus aligns), then re-check and re-plot with
+#    ./run_snakemake.sh plot_species_tree --forcerun check_outgroup_order
 ./run_snakemake.sh                                 # 3. everything else, in tmux/screen
 ```
 

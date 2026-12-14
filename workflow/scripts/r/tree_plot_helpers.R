@@ -1,0 +1,52 @@
+# Shared drawing helpers for plot_species_tree.R and plot_cactus_qc.R.
+
+ROLE_COLOURS <- c(focal = "#B03A2E", cactus = "#1F618D", tree_only = "grey45")
+
+# Phylogram with coloured tip labels ("name  species  [roles]") and a scale bar.
+draw_genome_tree <- function(tree, labels, roles, focal, cactus, main, sub,
+                             read_ogs = character()) {
+  tips <- tree$tip.label
+  cat_of <- ifelse(tips %in% focal, "focal",
+                   ifelse(tips %in% cactus, "cactus", "tree_only"))
+  lab <- ifelse(is.na(labels[tips]), tips, paste0(tips, "  ", labels[tips]))
+  r <- roles[tips]
+  lab <- ifelse(is.na(r) | r == "", lab, paste0(lab, "   [", r, "]"))
+  tree$tip.label <- lab
+  op <- par(mar = c(5, 1, 4, 1))
+  on.exit(par(op))
+  plot.phylo(tree, tip.color = ROLE_COLOURS[cat_of], cex = 0.8, underscore = TRUE,
+             label.offset = 0.0005, no.margin = FALSE,
+             x.lim = c(0, max(node.depth.edgelength(tree)) * 2.6))
+  add.scale.bar(cex = 0.7)
+  mtext("amino-acid substitutions / site", side = 1, line = 1, adj = 0, cex = 0.7)
+  title(main = main, cex.main = 1)
+  mtext(sub, side = 3, line = 0.3, cex = 0.7)
+  leg <- c(focal = "T. repens subgenome (focal)",
+           cactus = "aligned by Cactus (used by an outgroup set)",
+           tree_only = "species tree only")
+  present <- names(leg) %in% unique(cat_of)
+  legend("bottomright", legend = leg[present], text.col = ROLE_COLOURS[names(leg)][present],
+         bty = "n", cex = 0.8)
+  if (length(read_ogs)) {
+    mtext(paste("Read-based outgroups (not in the tree):",
+                paste(names(read_ogs), read_ogs, sep = " = ", collapse = "; ")),
+          side = 1, line = 3, adj = 0, cex = 0.7)
+  }
+}
+
+# A data frame drawn as a plain text table on its own page.
+draw_table_page <- function(df, title, note = NULL) {
+  df <- mutate(df, across(everything(), as.character))
+  long <- df |>
+    mutate(row = row_number()) |>
+    pivot_longer(-row, names_to = "col", values_to = "value") |>
+    mutate(col = factor(col, levels = names(df)))
+  hdr <- tibble(row = 0, col = factor(names(df), levels = names(df)), value = names(df))
+  p <- ggplot(bind_rows(hdr, long), aes(col, -row, label = value)) +
+    geom_text(aes(fontface = ifelse(row == 0, "bold", "plain")), size = 2.6) +
+    labs(title = title, caption = if (!is.null(note)) str_wrap(note, 160) else NULL) +
+    scale_y_continuous(limits = c(-max(nrow(df), 30) - 1, 1)) +
+    theme_void(base_size = 10) +
+    theme(plot.margin = margin(20, 20, 20, 20), plot.caption = element_text(hjust = 0))
+  print(p)
+}

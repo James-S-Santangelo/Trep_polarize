@@ -14,6 +14,7 @@ rule maf_outgroup_bases:
     output:
         npz=f"{OUTGROUP_DIR}/cactus/{{chrom}}.npz",
         stats=f"{OUTGROUP_DIR}/cactus/{{chrom}}_stats.tsv",
+        windows=f"{OUTGROUP_DIR}/cactus/{{chrom}}_windows.tsv",
     log:
         f"{LOGS}/maf_outgroup_bases/{{chrom}}.log",
     benchmark:
@@ -29,13 +30,15 @@ rule maf_outgroup_bases:
         ref_genome=lambda w: FOCAL_OF[SUBGENOME[w.chrom]],
         genomes=" ".join(CACTUS_OUTGROUPS),
         max_mis=H2M["max_ref_mismatch_frac"],
+        window=H2M["qc_window_bp"],
     shell:
         """
         python3 {params.script} --maf {input.maf} --ref {input.ref} \
             --chrom {wildcards.chrom} --length {params.length} \
             --ref-genome {params.ref_genome} --genomes {params.genomes} \
             --max-ref-mismatch-frac {params.max_mis} \
-            --out {output.npz} --stats {output.stats} &>{log}
+            --out {output.npz} --stats {output.stats} \
+            --windows {output.windows} --window-size {params.window} &>{log}
         """
 
 

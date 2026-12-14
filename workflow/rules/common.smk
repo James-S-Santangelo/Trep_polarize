@@ -186,3 +186,25 @@ def check_busco_library(lib, lineage, odb):
             f"internet is reachable with 'compleasm download -L <dir> --odb {odb} "
             f"{lineage}' (compleasm 0.2.10) and copy the whole directory."
         )
+
+
+def abbreviate_species(organism):
+    """'Trifolium fragiferum' -> 'T. fragiferum' (other names unchanged)."""
+    parts = organism.split()
+    return f"{parts[0][0]}. {' '.join(parts[1:])}" if len(parts) > 1 else organism
+
+
+def outgroup_roles(sets):
+    """
+    Genome -> text of its positions in the outgroup sets, e.g.
+    'distant o2 (Occ, Pall); progenitor_reads o3 (Occ, Pall)'.
+    """
+    acc = {}
+    for oset, per_sg in sets.items():
+        for sg, ogs in per_sg.items():
+            for i, og in enumerate(ogs, 1):
+                acc.setdefault(og, {}).setdefault((oset, i), []).append(sg)
+    return {
+        og: "; ".join(f"{o} o{i} ({', '.join(sgs)})" for (o, i), sgs in d.items())
+        for og, d in acc.items()
+    }
