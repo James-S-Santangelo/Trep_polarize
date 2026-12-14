@@ -137,16 +137,23 @@ read_calls:
 # focal subgenome among the listed outgroups; o2/o3 order does not matter.
 # This is checked against the species tree; the run stops if it disagrees
 # (set the check below to warn to continue anyway).
-# PROVISIONAL: run the tree first (README "Running"), then choose the distant
-# outgroups from it. Cactus aligns the assemblies listed here.
+# Cactus aligns the assemblies listed here.
 # 3-outgroup sets make est-sfs roughly 10x slower than 2-outgroup sets.
+# Chosen from the species tree and concordance factors (Dec 2026). The sets
+# differ by one factor each, so their SFS can be compared directly:
+#   deep vs isth        does T. isthmocarpum (ILS with the occidentale
+#                       lineage, ~1 coalescent unit) misorient sites?
+#   isth vs progenitor  what does adding the progenitor reads change?
 outgroup_sets:
-  distant:
-    Occ: [Tprat, Tfrag]
-    Pall: [Tprat, Tfrag]
-  progenitor_reads:
-    Occ: [Tocc_reads, Tprat, Tfrag]
-    Pall: [Tpall_reads, Tprat, Tfrag]
+  deep:
+    Occ: [Tfrag, Tprat]
+    Pall: [Tfrag, Tprat]
+  isth:
+    Occ: [Tisth, Tfrag]
+    Pall: [Tisth, Tfrag]
+  progenitor:
+    Occ: [Tocc_reads, Tisth, Tfrag]
+    Pall: [Tpall_reads, Tisth, Tfrag]
 outgroup_order_check: error     # error | warn
 
 # ──────────────────────────────────────────────────────────────────────────────

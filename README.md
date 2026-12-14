@@ -236,10 +236,17 @@ needs `--forcerun`:
 - **Incomplete lineage sorting:** est-sfs assumes no polymorphism shared
   between the focal species and its outgroups. With a progenitor split of
   ~15–28 ka this is violated, and the bias grows with derived-allele
-  frequency. The `progenitor_reads` vs `distant` comparison in the summary,
-  and the `read_outgroup_poly` flag (sites where a progenitor's reads look
-  heterozygous or the two samples disagree), are the diagnostics. The test
-  data has no shared ancestral polymorphism, so it cannot show this bias.
+  frequency. The species tree shows the same at deeper splits: T.
+  isthmocarpum sits ~1 coalescent unit from the occidentale lineage, and
+  even the split from the fragiferum group has 16–21% discordant quartets.
+  The server config therefore runs three sets that differ by one factor
+  each: `deep` (Tfrag, Tprat) vs `isth` (Tisth, Tfrag) tests whether Tisth
+  misorients sites, and `isth` vs `progenitor` (reads, Tisth, Tfrag) shows
+  what the progenitor adds. An excess of high-frequency derived alleles in
+  one set relative to another, and the `read_outgroup_poly` flag (sites
+  where a progenitor's reads look heterozygous or the two samples
+  disagree), are the diagnostics. The test data has no shared ancestral
+  polymorphism, so it cannot show this bias.
 - **Guide tree** branch lengths are amino-acid substitutions per site, which
   are shorter than neutral divergence. Cactus uses them only as a guide.
   Read-based outgroups are not in the tree, so their position is not
