@@ -55,17 +55,30 @@ if asm_table["accession"].duplicated().any():
 asm_rows = asm_table.set_index("accession")
 ASSEMBLIES = {}
 GENOME_LABEL = {g: f"T. repens {sg} subgenome" for sg, g in FOCAL_OF.items()}
-for name, acc in config["assemblies"].items():
-    if acc not in asm_rows.index:
-        raise ValueError(f"assemblies.{name}: {acc} not in {config['assembly_table']}")
-    row = asm_rows.loc[acc]
-    if row["species_dir"] == config["focal_species_dir"]:
-        raise ValueError(f"assemblies.{name}: {acc} is the focal species")
-    path = config["assembly_fasta"].format(accession=acc, **row.to_dict())
+for name, spec in config["assemblies"].items():
+    if isinstance(spec, dict):
+        # outside the assembly table (e.g. another genus): explicit FASTA
+        _keys = {"accession", "organism", "fasta"}
+        if set(spec) != _keys:
+            raise ValueError(
+                f"assemblies.{name}: needs exactly the keys {sorted(_keys)}"
+            )
+        acc, organism, path = spec["accession"], spec["organism"], spec["fasta"]
+    else:
+        acc = spec
+        if acc not in asm_rows.index:
+            raise ValueError(
+                f"assemblies.{name}: {acc} not in {config['assembly_table']}"
+            )
+        row = asm_rows.loc[acc]
+        if row["species_dir"] == config["focal_species_dir"]:
+            raise ValueError(f"assemblies.{name}: {acc} is the focal species")
+        organism = row["organism"]
+        path = config["assembly_fasta"].format(accession=acc, **row.to_dict())
     if not os.path.exists(path):
         raise ValueError(f"assemblies.{name}: FASTA not found: {path}")
     ASSEMBLIES[name] = path
-    GENOME_LABEL[name] = f"{abbreviate_species(row['organism'])} {acc}"
+    GENOME_LABEL[name] = f"{abbreviate_species(organism)} {acc}"
 READ_OUTGROUPS = dict(config.get("read_outgroups") or {})
 OUTGROUP_SETS = dict(config["outgroup_sets"])
 

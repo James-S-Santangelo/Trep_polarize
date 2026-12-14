@@ -20,7 +20,9 @@ so the sets can be compared.
    outgroup-order check and the Cactus guide tree.
    - Assemblies are listed by accession (`assemblies:`) and their FASTAs are
      found through the index_Trep_refs table (`assembly_table`,
-     `assembly_fasta`); FASTAs are checked at DAG construction.
+     `assembly_fasta`); an assembly outside that table (another genus) is
+     given as accession, organism and FASTA path. FASTAs are checked at DAG
+     construction.
    - compleasm finds BUSCOs complete and single-copy in every genome
      (single-copy in each subgenome despite the tetraploid genome). Each is
      aligned with MAFFT L-INS-i and trimmed with trimAl `-automated1`, and
@@ -40,7 +42,13 @@ so the sets can be compared.
      branch lengths). All supports are joined onto the rooted tree by
      bipartition (`branch_support.tsv`).
    - The tree is rooted (`tree.root`, or at the midpoint), because Cactus no
-     longer accepts polytomies.
+     longer accepts polytomies. The server config roots it on *Medicago
+     truncatula* (tree only), so the root no longer depends on rate
+     constancy; the root edge is drawn on the outgroup's side, and the
+     outgroup's long branch is shortened (marked `//`) in the tree plot and
+     left off the distance colour scale. Rooting does not affect est-sfs,
+     which uses unrooted relationships; it sets the root of the pruned Cactus
+     guide tree.
 3. **One Cactus alignment** of the two subgenomes and only the assemblies
    that an outgroup set uses (plus `cactus_extra`); every other assembly is
    tree-only. The guide tree is the species tree pruned to those genomes,
@@ -214,7 +222,9 @@ needs `--forcerun`:
 | `callable`, `est_sfs.mono_fraction` | `callable_mask` (or `build_sites` for `variant_pad`/`mono_fraction`) |
 | `read_calls` | `read_outgroup_bases` |
 | an outgroup set's members or order | delete `est_sfs/{oset}` and `ancestral_alleles/{oset}` |
-| assemblies, `tree.lineage`/`odb` | delete `species_tree/` (the SCO set changes) |
+| an assembly added | nothing: its compleasm output is newer, so the SCO set and everything after it reruns (including Cactus, through the guide tree) |
+| an assembly removed | delete `species_tree/` except `species_tree/compleasm/` (the SCO set changes) |
+| `tree.lineage`/`odb` | delete `species_tree/` (the SCO set changes) |
 | `tree.ufboot`, `iqtree_model`, `iqtree_extra`, `seed` | `iqtree` |
 | `tree.locus_model` | `locus_trees` |
 | `tree.scfl_quartets` | `concordance_factors` |
@@ -271,7 +281,8 @@ TrepPall) and the per-chromosome Cactus MAFs, because compleasm needs a real
 BUSCO library and Cactus needs Apptainer; IQ-TREE (with UFBoot), the locus
 trees, concordance factors, wASTRAL, rooting, the order check, both reports
 and everything downstream of the MAFs run in the test. The discordant branch
-comes out at gCF 73, sCF 70, wASTRAL q1 0.73 (0.83 coalescent units). The MAFs it writes include
+comes out at gCF 73, sCF 69, wASTRAL q1 0.73 (0.83 coalescent units). A
+stub *Medicago* assembly given by explicit path roots the tree. The MAFs it writes include
 minus-strand blocks, insertions, duplicated rows, duplicated-reference
 blocks, soft-masking and absent rows.
 

@@ -30,6 +30,20 @@ def main():
         sys.exit(f"ERROR: tree.root tips {missing} not in the tree ({tips})")
     if a.root:
         tree.root_with_outgroup(*a.root)
+        # Bio.Phylo leaves the root at the outgroup's end of the root edge (all
+        # of its length on the ingroup stem); put it at the ingroup's end
+        # instead, so the outgroup carries the edge. Topology and distances
+        # are unchanged.
+        targets = {tree.find_any(name=r) for r in a.root}
+        kids = tree.root.clades
+        if len(kids) == 2:
+            og = [c for c in kids if set(c.get_terminals()) <= targets]
+            if len(og) == 1:
+                ing = kids[1] if kids[0] is og[0] else kids[0]
+                og[0].branch_length = (og[0].branch_length or 0.0) + (
+                    ing.branch_length or 0.0
+                )
+                ing.branch_length = 0.0
     else:
         tree.root_at_midpoint()
     for c in tree.find_clades():

@@ -30,6 +30,10 @@ assemblies:
   Tocc: GCA_000000001.1
   Tprat: GCA_000000002.1
   Tfrag: GCA_000000003.1
+  Mtrun:
+    accession: GCA_000000009.1
+    organism: Medicago truncatula
+    fasta: ../.test/data/other_assemblies/Mtrun_genomic.fna
 cactus_extra: []
 
 read_outgroups:
@@ -82,7 +86,7 @@ tree:
   scfl_quartets: 100            # quartets per branch for likelihood sCF (--scfl)
   astral_threads: 2
   seed: 42
-  root: []
+  root: [Mtrun]
   mem_mb: 2000
   runtime_min: 10
 

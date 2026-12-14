@@ -18,6 +18,7 @@ focal <- unlist(snakemake@params[["focal"]])
 cactus <- unlist(snakemake@params[["cactus"]])
 read_ogs <- unlist(snakemake@params[["read_outgroups"]])
 root_desc <- snakemake@params[["root_desc"]]
+root_tips <- as.character(unlist(snakemake@params[["root_tips"]]))
 
 tree <- read.tree(snakemake@input[["tree"]])
 iq <- readLines(snakemake@input[["iqtree"]], warn = FALSE)
@@ -38,7 +39,7 @@ draw_genome_tree(
     if (!is.na(model)) paste("model", model),
     paste("rooted", root_desc)
   ), collapse = "; "),
-  read_ogs = read_ogs,
+  read_ogs = read_ogs, shorten = root_tips,
   node_note = paste(
     "Node labels: UFBoot / gCF / sCF / wASTRAL local PP for the branch leading to the node",
     "(UFBoot, gCF, sCF in %). Red: UFBoot < 95 or local PP < 0.95."
@@ -122,13 +123,19 @@ ord <- tree$tip.label[tree$edge[tree$edge[, 2] <= Ntip(tree), 2]]
 d <- read_tsv(snakemake@input[["distances"]], show_col_types = FALSE)
 d <- bind_rows(d, rename(d, tip1 = tip2, tip2 = tip1)) |>
   mutate(tip1 = factor(tip1, levels = ord), tip2 = factor(tip2, levels = rev(ord)))
+in_rest <- !(d$tip1 %in% root_tips | d$tip2 %in% root_tips)
+fill_max <- max(d$distance[if (any(in_rest)) in_rest else TRUE])
 print(
   ggplot(d, aes(tip1, tip2, fill = distance)) +
     geom_tile(colour = "white") +
     geom_text(aes(label = sprintf("%.3f", distance)), size = 2.3) +
-    scale_fill_gradient(low = "#F7FBFF", high = "#08519C") +
+    scale_fill_gradient(low = "#F7FBFF", high = "#08519C", limits = c(0, fill_max),
+                        oob = scales::squish) +
     labs(x = NULL, y = NULL, fill = "AA subs/site",
-         title = "Patristic distances on the species tree") +
+         title = "Patristic distances on the species tree",
+         subtitle = if (length(root_tips)) paste0(
+           "Colour scale spans distances among the other genomes; pairs with ",
+           paste(root_tips, collapse = ", "), " are shown at its maximum colour")) +
     theme_minimal(base_size = 9) +
     theme(axis.text.x = element_text(angle = 45, hjust = 1), panel.grid = element_blank())
 )

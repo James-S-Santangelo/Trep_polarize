@@ -36,6 +36,9 @@ rule plot_species_tree:
         root_desc=(
             f"on {', '.join(TREE['root'])}" if TREE.get("root") else "at the midpoint"
         ),
+        # rooting tips: their long branches are shortened in the phylogram
+        # and left off the distance colour scale
+        root_tips=TREE.get("root") or [],
     script:
         "../scripts/r/plot_species_tree.R"
 

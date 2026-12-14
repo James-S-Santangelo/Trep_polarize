@@ -232,20 +232,32 @@ def main():
             with open(f"{o}/assemblies/{sp}/{acc}/{prefix}_genomic.fna", "w") as fa:
                 fa.write(">stub\nACGT\n")
             fh.write(f"{acc}\ttrifolium\t{sp}\t{prefix}\tTrifolium {sp}\n")
+    # a tree-only assembly outside the table (explicit path in the config)
+    os.makedirs(f"{o}/other_assemblies", exist_ok=True)
+    with open(f"{o}/other_assemblies/Mtrun_genomic.fna", "w") as fa:
+        fa.write(">stub\nACGT\n")
     for smp, rows in beds.items():
         proj = "projA" if int(smp[1:]) % 2 else "projB"
         with open(f"{o}/mosdepth/{proj}/{smp}.quantized.bed", "w") as fh:
             for r in rows:
                 fh.write("\t".join(map(str, r)) + "\n")
     # SCO protein alignments (the species-tree steps from IQ-TREE on run in
-    # the test): ((((TrepOcc,Tocc),TrepPall),Tprat),Tfrag), with ~30% of loci
-    # swapping TrepOcc and TrepPall to give measurable discordance
+    # the test): (((((TrepOcc,Tocc),TrepPall),Tprat),Tfrag),Mtrun), with ~30%
+    # of loci swapping TrepOcc and TrepPall to give measurable discordance.
+    # Mtrun (a distant rooting outgroup) has its own generator so the other
+    # sequences are the same as before it was added.
     aa = "ACDEFGHIKLMNPQRSTVWY"
     rng_aa = np.random.default_rng(7)
     def ev(seq, d):
         hit = rng_aa.random(len(seq)) < d
         out = seq.copy()
         out[hit] = rng_aa.integers(0, 20, hit.sum())
+        return out
+    rng_far = np.random.default_rng(11)
+    def ev_far(seq, d):
+        hit = rng_far.random(len(seq)) < d
+        out = seq.copy()
+        out[hit] = rng_far.integers(0, 20, hit.sum())
         return out
     aln_dir = f"{a.resultsdir}/species_tree/sco_alignments"
     os.makedirs(aln_dir, exist_ok=True)
@@ -258,9 +270,9 @@ def main():
         a1, a2 = ("TrepPall", "TrepOcc") if rng_aa.random() < 0.3 else ("TrepOcc", "TrepPall")
         n3 = ev(n2, 0.02)
         seqs = {a1: ev(n3, 0.02), "Tocc": ev(n3, 0.02), a2: ev(n2, 0.04),
-                "Tprat": tprat, "Tfrag": tfrag}
+                "Tprat": tprat, "Tfrag": tfrag, "Mtrun": ev_far(root, 0.40)}
         with open(f"{aln_dir}/{3000 + g}.fa", "w") as fh:
-            for name in ["TrepOcc", "TrepPall", "Tocc", "Tprat", "Tfrag"]:
+            for name in ["TrepOcc", "TrepPall", "Tocc", "Tprat", "Tfrag", "Mtrun"]:
                 fh.write(f">{name}\n{''.join(aa[k] for k in seqs[name])}\n")
     with open(f"{a.resultsdir}/species_tree/sco_stats.tsv", "w") as fh:
         fh.write("genome\tsingle_copy_buscos\nTrepOcc\t30\nshared_by_all\t30\n")

@@ -4,18 +4,45 @@ ROLE_COLOURS <- c(focal = "#B03A2E", cactus = "#1F618D", tree_only = "grey45")
 
 # Phylogram (or cladogram) with coloured tip labels ("name  species  [roles]").
 # Internal node labels (tree$node.label) are drawn at their nodes; red_if(label)
-# returns TRUE for labels to show in red; node_note explains them.
+# returns TRUE for labels to show in red; node_note explains them. Terminal
+# branches of the `shorten` tips (a distant rooting outgroup) longer than 40%
+# of the rest of the tree's depth are drawn at that length, marked "//", with
+# the true length added to the tip label.
 draw_genome_tree <- function(tree, labels, roles, focal, cactus, main, sub,
                              read_ogs = character(), node_note = NULL,
                              red_if = function(x) rep(FALSE, length(x)),
-                             use_lengths = TRUE) {
+                             use_lengths = TRUE, shorten = character()) {
   sup <- tree$node.label
   tips <- tree$tip.label
+  short_edges <- integer()
+  short_len <- setNames(numeric(), character())
+  shorten <- intersect(shorten, tips)
+  if (use_lengths && length(shorten) && length(shorten) < Ntip(tree) - 1) {
+    rest_depth <- max(node.depth.edgelength(drop.tip(tree, shorten)))
+    shown <- 0.4 * rest_depth
+    for (s in shorten) {
+      e <- which(tree$edge[, 2] == match(s, tips))
+      if (tree$edge.length[e] > shown) {
+        short_len[s] <- tree$edge.length[e]
+        tree$edge.length[e] <- shown
+        short_edges <- c(short_edges, e)
+      }
+    }
+    # a zero-length ingroup stem at the root would draw the ingroup crown on
+    # the root's line; give it a short display length
+    root_edges <- which(tree$edge[, 1] == Ntip(tree) + 1)
+    stem <- setdiff(root_edges, short_edges)
+    if (length(short_edges) && length(stem) == 1 && tree$edge.length[stem] == 0) {
+      tree$edge.length[stem] <- 0.05 * rest_depth
+    }
+  }
   cat_of <- ifelse(tips %in% focal, "focal",
                    ifelse(tips %in% cactus, "cactus", "tree_only"))
   lab <- ifelse(is.na(labels[tips]), tips, paste0(tips, "  ", labels[tips]))
   r <- roles[tips]
   lab <- ifelse(is.na(r) | r == "", lab, paste0(lab, "   [", r, "]"))
+  sl <- short_len[tips]
+  lab <- ifelse(is.na(sl), lab, sprintf("%s   (branch shortened; length %.3f)", lab, sl))
   tree$tip.label <- lab
   op <- par(mar = c(7, 1, 4, 1))
   on.exit(par(op))
@@ -24,6 +51,9 @@ draw_genome_tree <- function(tree, labels, roles, focal, cactus, main, sub,
              use.edge.length = use_lengths, show.node.label = FALSE,
              label.offset = if (use_lengths) 0.0005 else 0.2, no.margin = FALSE,
              x.lim = c(0, depth * 2.6))
+  if (length(short_edges)) {
+    edgelabels("//", edge = short_edges, frame = "none", cex = 0.9, font = 2)
+  }
   if (!is.null(sup) && any(nzchar(sup) & !is.na(sup))) {
     show <- nzchar(sup) & !is.na(sup)
     nodes <- Ntip(tree) + seq_along(sup)

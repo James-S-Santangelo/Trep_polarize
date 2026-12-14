@@ -95,6 +95,16 @@ assemblies:
   Tvesi: GCA_988427015.1   # vesiculosum drTriVesi1.hap1.1
   Thybr: GCA_988506455.1   # hybridum drTriHybr1.hap1.1
   Tsqua: GCA_990098223.1   # squamosum drTriSqua1.hap1.1
+  # Assemblies outside the table take an explicit FASTA path. Medicago roots
+  # the species tree (tree.root); no outgroup set uses it, so Cactus does not
+  # align it. Download (where NCBI is reachable), then unzip and check the
+  # FASTA name:
+  #   datasets download genome accession GCA_003473485.2 --include genome \
+  #     --filename GCA_003473485.2.zip
+  Mtrun:                   # truncatula A17 MtrunA17r5.0-ANR (2018); EDIT path
+    accession: GCA_003473485.2
+    organism: Medicago truncatula
+    fasta: /scratch/references/medicago/truncatula/GCA_003473485.2/GCA_003473485.2_MtrunA17r5.0-ANR_genomic.fna
 # Assemblies to align with Cactus even though no outgroup set uses them
 # (more genomes can help the progressive alignment, but each adds runtime).
 cactus_extra: []
@@ -182,9 +192,9 @@ tree:
   scfl_quartets: 100            # quartets per branch for likelihood sCF (--scfl)
   astral_threads: 8
   seed: 42
-  # Tips to root the Cactus guide tree on (Cactus no longer accepts
-  # polytomies). Empty = midpoint rooting.
-  root: []
+  # Tips to root the species tree and the Cactus guide tree on (Cactus no
+  # longer accepts polytomies). Empty = midpoint rooting.
+  root: [Mtrun]                 # Medicago truncatula (outside Trifolium)
   mem_mb: 16000
   runtime_min: 720
 
