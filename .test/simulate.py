@@ -12,7 +12,10 @@ not ancestral. Writes:
   per sample, SAM files for a read-based outgroup (2 samples), a cactus-style
   MAF per chromosome (with minus-strand reference blocks, insertions,
   duplicated outgroup rows, duplicated-reference blocks, soft-masking and
-  missing rows), the rooted species tree, and truth.tsv.
+  missing rows), truth.tsv, and for the species-tree stage 60 BUSCO-like
+  genes placed in every genome (inside the T. repens chromosomes, SNP-free;
+  as contigs in the outgroup assemblies) with compleasm-style outputs
+  (gene_marker.fasta, detected_genes.gff, summary.txt).
 """
 
 import argparse
@@ -33,6 +36,96 @@ def mutate(seq, rate, rng):
 
 def revcomp(t):
     return "".join(COMP[c] for c in reversed(t))
+
+
+CODE = {a + b + c: aa for (a, b, c), aa in zip(
+    [(x, y, z) for x in "TCAG" for y in "TCAG" for z in "TCAG"],
+    "FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG")}
+SENSE = [c for c, aa in CODE.items() if aa != "*"]
+GENOMES = ["TrepOcc", "TrepPall", "Tocc", "Tprat", "Tfrag", "Mtrun"]
+
+
+def translate(cds):
+    return "".join(CODE[cds[i:i + 3]] for i in range(0, len(cds) - 2, 3))
+
+
+def simulate_genes(n=60, codons=150, seed=21):
+    """
+    BUSCO-like single-copy genes for the species-tree test: codon sequences
+    evolved along (((((TrepOcc,Tocc),TrepPall),Tprat),Tfrag),Mtrun) (~30% of
+    loci swap TrepOcc and TrepPall), with substitutions that would create a
+    stop codon rejected. Per locus: CDS per genome (+ terminal TAA), an
+    intron split mid-codon for every third locus, minus strand for every
+    fourth. Locus 5: Tprat has a 1-base insertion in its CDS (a miniprot
+    frameshift) while its protein is the intended one, so the codon step must
+    drop the locus. Locus 7: absent from Mtrun (not single-copy everywhere).
+    """
+    r = np.random.default_rng(seed)
+
+    def ev(cds, d):
+        out = list(cds)
+        for i in range(3, len(out)):          # keep the start codon
+            if r.random() < d:
+                c0 = i - i % 3
+                old = out[i]
+                out[i] = "ACGT"[(("ACGT".index(old)) + int(r.integers(1, 4))) % 4]
+                if CODE["".join(out[c0:c0 + 3])] == "*":
+                    out[i] = old
+        return "".join(out)
+
+    loci = []
+    for k in range(n):
+        root = "ATG" + "".join(SENSE[i] for i in r.integers(0, len(SENSE), codons - 1))
+        tfrag = ev(root, 0.12)
+        n1 = ev(root, 0.03)
+        tprat = ev(n1, 0.08)
+        n2 = ev(n1, 0.03)
+        a1, a2 = ("TrepPall", "TrepOcc") if r.random() < 0.3 else ("TrepOcc", "TrepPall")
+        n3 = ev(n2, 0.02)
+        cds = {a1: ev(n3, 0.02), "Tocc": ev(n3, 0.02), a2: ev(n2, 0.04),
+               "Tprat": tprat, "Tfrag": tfrag, "Mtrun": ev(root, 0.35)}
+        prot = {g: translate(c) for g, c in cds.items()}
+        genomic_cds = {g: c + "TAA" for g, c in cds.items()}
+        if k == 5:
+            c = genomic_cds["Tprat"]
+            genomic_cds["Tprat"] = c[:200] + "A" + c[200:]
+        if k == 7:
+            for d in (cds, prot, genomic_cds):
+                d.pop("Mtrun")
+        intron = None
+        if k % 3 == 0:
+            intron = (151, "GTAAGT" + "".join("ACGT"[i] for i in r.integers(0, 4, 48)) + "TTTCAG")
+        loci.append({"busco": f"{3000 + k}at3193", "cds": genomic_cds, "prot": prot,
+                     "intron": intron, "minus": k % 4 == 1})
+    return loci
+
+
+def gene_genomic(locus, g):
+    """Genomic sequence (gene strand) and exon spans relative to its start."""
+    c = locus["cds"][g]
+    if locus["intron"]:
+        cut, intr = locus["intron"]
+        return c[:cut] + intr + c[cut:], [(0, cut), (cut + len(intr), len(c) + len(intr))]
+    return c, [(0, len(c))]
+
+
+def place_gene(locus, g, contig, start0, gff, markers, seq_out):
+    """Write the gene at start0 (0-based) of contig into seq_out (a list of
+    bases), and compleasm-style GFF/marker records."""
+    gen, exons = gene_genomic(locus, g)
+    if locus["minus"]:
+        gen = revcomp(gen)
+        exons = [(len(gen) - e, len(gen) - s) for s, e in exons]
+    seq_out[start0:start0 + len(gen)] = list(gen)
+    strand = "-" if locus["minus"] else "+"
+    b = locus["busco"]
+    gff.append(f"{contig}\t.\tmRNA\t{start0 + 1}\t{start0 + len(gen)}\t.\t{strand}\t.\t"
+               f"ID={b};Status=Single;\n")
+    for s_, e_ in sorted(exons):
+        gff.append(f"{contig}\t.\tCDS\t{start0 + s_ + 1}\t{start0 + e_}\t.\t{strand}\t.\t"
+                   f"Parent={b};\n")
+    markers.append(f">{b}_1\n{locus['prot'][g]}\n")
+    return len(gen)
 
 
 def main():
@@ -67,6 +160,11 @@ def main():
             sams[(sp, k)] = fh
     beds = {s: [] for s in samples}
 
+    genes = simulate_genes()
+    gene_starts = [3000 + 3200 * k for k in range(len(genes))]
+    gff = {g: [] for g in GENOMES}
+    markers = {g: [] for g in GENOMES}
+
     for chrom, sg in chroms.items():
         anc = rng.integers(0, 4, L)               # ancestor of focal + outgroups
         node_far = mutate(anc, 0.02, rng)         # lineage towards Tfrag/Tprat split
@@ -76,8 +174,25 @@ def main():
         prog = mutate(root_rep, 0.01, rng)        # progenitor (Tocc / Tpall)
         focal_anc = mutate(root_rep, 0.01, rng)   # T. repens ancestral state
 
+        # BUSCO-like genes in the T. repens subgenome (and the same genes in
+        # the outgroup rows at those positions); no SNPs inside genes
+        focal = {"Occ": "TrepOcc", "Pall": "TrepPall"}[sg]
+        arrs = {focal: focal_anc, "Tprat": tprat, "Tfrag": tfrag}
+        gene_mask = np.zeros(L, bool)
+        for locus, st in zip(genes, gene_starts):
+            n_ref = None
+            for g, arr in arrs.items():
+                buf = [""] * (L + 1000)
+                n_ = place_gene(locus, g, chrom, st, gff[g] if g == focal else [],
+                                markers[g] if g == focal else [], buf)
+                n_ref = n_ if g == focal else n_ref
+                if n_ == n_ref:        # same length as the T. repens gene
+                    arr[st:st + n_] = ["ACGT".index(x) for x in buf[st:st + n_]]
+            gene_mask[st:st + n_ref] = True
+
         # SNPs: true ancestral = focal_anc; derived allele frequency ~ 1/i
-        snp_pos = np.sort(rng.choice(np.arange(100, L - 100), size=L // 100, replace=False))
+        snp_pos = np.sort(rng.choice(np.setdiff1d(np.arange(100, L - 100), np.flatnonzero(gene_mask)),
+                                     size=L // 100, replace=False))
         n = 2 * a.samples
         i = np.arange(1, n)
         p = (1 / i) / (1 / i).sum()
@@ -209,7 +324,7 @@ def main():
     truth.close()
     for fh in sams.values():
         fh.close()
-    # mock compleasm library (markers only: the tree stage is pre-seeded)
+    # mock compleasm library (its outputs are pre-seeded below)
     lib = f"{o}/busco_lib"
     for d in ["embryophyta_odb12/hmms", "eukaryota_odb12/hmms", "placement_files"]:
         os.makedirs(f"{lib}/{d}", exist_ok=True)
@@ -220,62 +335,48 @@ def main():
     with open(f"{lib}/file_versions.tsv", "w") as fh:
         fh.write("embryophyta_odb12\t2024-01-08\tx\tEukaryota\tlineages\n"
                  "eukaryota_odb12\t2024-01-08\tx\tEukaryota\tlineages\n")
-    # stub outgroup assemblies + table in the index_Trep_refs layout (only the
-    # paths are needed: the tree and Cactus stages are pre-seeded)
+    # outgroup assemblies (index_Trep_refs layout + table): one contig per
+    # BUSCO-like gene with random flanks (Tocc, Tprat, Tfrag), and Mtrun
+    # outside the table (explicit path in the config)
+    rg = np.random.default_rng(31)
+
+    def gene_contigs(g, path):
+        with open(path, "w") as fa:
+            for k, locus in enumerate(genes):
+                if g not in locus["cds"]:
+                    continue
+                contig = f"{g}_ctg{k}"
+                gen, _ = gene_genomic(locus, g)
+                buf = list("".join("ACGT"[i] for i in rg.integers(0, 4, 2 * 60 + len(gen))))
+                place_gene(locus, g, contig, 60, gff[g], markers[g], buf)
+                fa.write(f">{contig} simulated gene {locus['busco']}\n{''.join(buf)}\n")
+
     with open(f"{o}/assemblies.tsv", "w") as fh:
         fh.write("accession\tgenus_dir\tspecies_dir\tprefix\torganism\n")
-        for acc, sp, asm in [("GCA_000000001.1", "occidentale", "TestOcc"),
-                             ("GCA_000000002.1", "pratense", "TestPrat"),
-                             ("GCA_000000003.1", "fragiferum", "TestFrag")]:
+        for acc, sp, asm, g in [("GCA_000000001.1", "occidentale", "TestOcc", "Tocc"),
+                                ("GCA_000000002.1", "pratense", "TestPrat", "Tprat"),
+                                ("GCA_000000003.1", "fragiferum", "TestFrag", "Tfrag")]:
             prefix = f"{acc}_{asm}"
             os.makedirs(f"{o}/assemblies/{sp}/{acc}", exist_ok=True)
-            with open(f"{o}/assemblies/{sp}/{acc}/{prefix}_genomic.fna", "w") as fa:
-                fa.write(">stub\nACGT\n")
+            gene_contigs(g, f"{o}/assemblies/{sp}/{acc}/{prefix}_genomic.fna")
             fh.write(f"{acc}\ttrifolium\t{sp}\t{prefix}\tTrifolium {sp}\n")
-    # a tree-only assembly outside the table (explicit path in the config)
     os.makedirs(f"{o}/other_assemblies", exist_ok=True)
-    with open(f"{o}/other_assemblies/Mtrun_genomic.fna", "w") as fa:
-        fa.write(">stub\nACGT\n")
+    gene_contigs("Mtrun", f"{o}/other_assemblies/Mtrun_genomic.fna")
+    # compleasm outputs (pre-seeded: compleasm itself is not run in the test)
+    for g in GENOMES:
+        d = f"{a.resultsdir}/species_tree/compleasm/{g}/embryophyta_odb12"
+        os.makedirs(d, exist_ok=True)
+        with open(f"{d}/gene_marker.fasta", "w") as fh:
+            fh.write("".join(markers[g]))
+        with open(f"{d}/detected_genes.gff", "w") as fh:
+            fh.write("##gff-version 3\n" + "".join(gff[g]))
+        with open(f"{a.resultsdir}/species_tree/compleasm/{g}/summary.txt", "w") as fh:
+            fh.write(f"## lineage: embryophyta_odb12\nS:{len(markers[g])}\n")
     for smp, rows in beds.items():
         proj = "projA" if int(smp[1:]) % 2 else "projB"
         with open(f"{o}/mosdepth/{proj}/{smp}.quantized.bed", "w") as fh:
             for r in rows:
                 fh.write("\t".join(map(str, r)) + "\n")
-    # SCO protein alignments (the species-tree steps from IQ-TREE on run in
-    # the test): (((((TrepOcc,Tocc),TrepPall),Tprat),Tfrag),Mtrun), with ~30%
-    # of loci swapping TrepOcc and TrepPall to give measurable discordance.
-    # Mtrun (a distant rooting outgroup) has its own generator so the other
-    # sequences are the same as before it was added.
-    aa = "ACDEFGHIKLMNPQRSTVWY"
-    rng_aa = np.random.default_rng(7)
-    def ev(seq, d):
-        hit = rng_aa.random(len(seq)) < d
-        out = seq.copy()
-        out[hit] = rng_aa.integers(0, 20, hit.sum())
-        return out
-    rng_far = np.random.default_rng(11)
-    def ev_far(seq, d):
-        hit = rng_far.random(len(seq)) < d
-        out = seq.copy()
-        out[hit] = rng_far.integers(0, 20, hit.sum())
-        return out
-    aln_dir = f"{a.resultsdir}/species_tree/sco_alignments"
-    os.makedirs(aln_dir, exist_ok=True)
-    for g in range(30):
-        root = rng_aa.integers(0, 20, 250)
-        tfrag = ev(root, 0.15)
-        n1 = ev(root, 0.03)
-        tprat = ev(n1, 0.10)
-        n2 = ev(n1, 0.03)
-        a1, a2 = ("TrepPall", "TrepOcc") if rng_aa.random() < 0.3 else ("TrepOcc", "TrepPall")
-        n3 = ev(n2, 0.02)
-        seqs = {a1: ev(n3, 0.02), "Tocc": ev(n3, 0.02), a2: ev(n2, 0.04),
-                "Tprat": tprat, "Tfrag": tfrag, "Mtrun": ev_far(root, 0.40)}
-        with open(f"{aln_dir}/{3000 + g}.fa", "w") as fh:
-            for name in ["TrepOcc", "TrepPall", "Tocc", "Tprat", "Tfrag", "Mtrun"]:
-                fh.write(f">{name}\n{''.join(aa[k] for k in seqs[name])}\n")
-    with open(f"{a.resultsdir}/species_tree/sco_stats.tsv", "w") as fh:
-        fh.write("genome\tsingle_copy_buscos\nTrepOcc\t30\nshared_by_all\t30\n")
     with open(f"{o}/chromosomes.tsv", "w") as fh:
         fh.write("chrom\tname\tsubgenome\n")
         for c, sg in chroms.items():

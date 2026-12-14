@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
 """
-Collect every support measure for the branches of the rooted species tree:
-  UFBoot   ultrafast bootstrap of the concatenated tree (IQ-TREE -B)
+Collect one data type's support measures for the branches of the rooted
+reference species tree:
+  UFBoot   ultrafast bootstrap of the data type's own concatenated tree
+           (IQ-TREE -B); missing where that tree lacks the branch
   gCF      gene concordance factor: % of locus trees with the branch
            (gDF1/gDF2: % with each of the two NNI alternatives, gDFP: other)
   sCF      site concordance factor (likelihood-based, --scfl)
   q1-q3    wASTRAL quartet frequencies for the branch and its two
            alternatives; localPP; length in coalescent units
            (from scoring the concatenated topology with the locus trees)
-and whether the branch is also in the wASTRAL species tree (own search).
+and whether the branch is also in the data type's concatenated tree and in
+its wASTRAL species tree (own search).
+
+--must-agree: tips (the Cactus genomes) among which the concatenated tree
+must have the reference topology; the run stops otherwise.
 
 Values are attached by bipartition (the set of tips a branch separates),
 never through re-rooting, which can move a label to the wrong branch.
@@ -96,13 +102,38 @@ def main():
     ap.add_argument("--out-tree", required=True)
     ap.add_argument("--table", required=True)
     ap.add_argument("--astral-tree", required=True)
+    ap.add_argument("--must-agree", default="", help="comma-separated tips")
     a = ap.parse_args()
 
     tree = Phylo.read(a.tree, "newick")
     sp = Splits([t.name for t in tree.get_terminals()])
 
+    concat = read_tree(a.ufboot)
+    if frozenset(t.name for t in concat.get_terminals()) != sp.tips:
+        sys.exit("ERROR: concatenated tree tips differ from the species tree")
+    concat_splits = {sp.key(c) for c in concat.get_nonterminals()} - {frozenset(), sp.tips}
+    agree = [t for t in a.must_agree.split(",") if t]
+    if len(agree) >= 4:
+        sub = Splits(agree)
+
+        def restricted(splits):
+            out = set()
+            for s in splits:
+                k = frozenset(s & sub.tips)
+                k = k if sub.ref not in k else sub.tips - k
+                if 2 <= len(k) <= len(sub.tips) - 2:
+                    out.add(k)
+            return out
+
+        ref_splits = {sp.key(c) for c in tree.get_nonterminals()} - {frozenset(), sp.tips}
+        r, q = restricted(ref_splits), restricted(concat_splits)
+        if r != q:
+            fmt_s = lambda ss: "; ".join(",".join(sorted(x)) for x in sorted(ss, key=sorted))
+            sys.exit("ERROR: the concatenated tree disagrees with the reference topology "
+                     f"among {', '.join(agree)}.\n  reference splits: {fmt_s(r)}\n"
+                     f"  this tree's splits: {fmt_s(q)}")
     ufb = {}
-    for c in read_tree(a.ufboot).get_nonterminals():
+    for c in concat.get_nonterminals():
         lab = label(c)
         if lab is not None:
             try:
@@ -139,6 +170,7 @@ def main():
             **{k2: s.get(k2) for k2 in ["sCF", "sDF1", "sDF2", "sN"]},
             "q1": q.get("q1"), "q2": q.get("q2"), "q3": q.get("q3"),
             "localPP": q.get("localPP"), "coalescent_units": q.get("CULength"),
+            "in_concat_tree": k in concat_splits,
             "in_astral_tree": k in search_splits,
         })
     for c in tree.find_clades():
@@ -174,7 +206,9 @@ def main():
     with open(a.astral_tree, "w") as fh:
         fh.write(search.format("newick").strip() + "\n")
     n_shared = sum(r["in_astral_tree"] for r in rows)
-    print(f"Branches: {len(rows)}; also in the wASTRAL tree: {n_shared}; "
+    n_concat = sum(r["in_concat_tree"] for r in rows)
+    print(f"Branches: {len(rows)}; also in this data type's concatenated tree: "
+          f"{n_concat}; in its wASTRAL tree: {n_shared}; "
           f"wASTRAL tree rooted like the species tree: {rooted_like}", file=sys.stderr)
 
 

@@ -95,6 +95,7 @@ cactus:
   mem_mb: 4000
   runtime_min: 10
   work_dir: /tmp
+  sensitive: true
   extra: ""
 hal2maf:
   out_type: norm

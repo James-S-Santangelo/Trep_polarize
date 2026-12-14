@@ -7,7 +7,11 @@
 # taffy binaries that cactus-hal2maf calls. Inside the image, binaries run
 # locally (--binariesMode local). The Toil job store is kept on failure, and
 # a rerun with the same seqFile restarts it (--restart); a changed seqFile
-# starts over. cactus.image may name a local .sif of the same image (pulled
+# starts over (as does a changed Cactus config). cactus.sensitive (default
+# true) switches off Cactus's divergence classes, so every subproblem uses
+# its most sensitive LASTZ settings: the guide-tree lengths (4-fold sites,
+# BUSCO genes) may still underestimate neutral divergence between genomes.
+# cactus.image may name a local .sif of the same image (pulled
 # elsewhere when the server cannot reach quay.io); Snakemake uses a local path
 # as is, without pulling.
 
@@ -26,7 +30,7 @@ rule write_seqfile:
     lengths summed over removed nodes; still rooted and bifurcating).
     """
     input:
-        tree=rules.root_tree.output.tree,
+        tree=tree_for("4fold"),
         fastas=[genome_fasta_path(g) for g in CACTUS_GENOMES],
     output:
         seqfile=f"{CACTUS_DIR}/seqfile.txt",
@@ -66,13 +70,17 @@ rule cactus:
     params:
         js=f"{CACTUS_DIR}/jobstore",
         work=CACTUS["work_dir"],
+        config=f"{CACTUS_DIR}/cactus_config.xml",
+        config_script=f"{workflow.basedir}/scripts/python/cactus_config.py",
+        sensitive="--sensitive" if CACTUS.get("sensitive", True) else "",
         extra=CACTUS.get("extra", ""),
     shell:
         """
         (
+            python3 {params.config_script} --out {params.config} {params.sensitive}
             JS={params.js}
             TAG="$JS.seqfile.md5"
-            NEW=$(md5sum {input.seqfile} | cut -d' ' -f1)
+            NEW=$(cat {input.seqfile} {params.config} | md5sum | cut -d' ' -f1)
             RESTART=""
             if [ -d "$JS" ] && [ -f "$TAG" ] && [ "$(cat "$TAG")" = "$NEW" ]; then
                 RESTART="--restart"
@@ -83,7 +91,7 @@ rule cactus:
             fi
             mkdir -p {params.work}
             cactus "$JS" {input.seqfile} {output.hal} \
-                --binariesMode local \
+                --configFile {params.config} --binariesMode local \
                 --maxCores {threads} --maxMemory {resources.mem_mb}M \
                 --workDir {params.work} $RESTART {params.extra}
             rm -rf "$JS" "$TAG"

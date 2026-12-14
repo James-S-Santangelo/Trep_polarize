@@ -191,6 +191,8 @@ wildcard_constraints:
     read_og="|".join(re.escape(g) for g in READ_OUTGROUPS) or "NO_READ_OUTGROUPS",
     oset="|".join(re.escape(o) for o in OSETS),
     chunk=r"\d+",
+    dtype="aa|nt",
+    lengths="aa|4fold",
 
 
 ################

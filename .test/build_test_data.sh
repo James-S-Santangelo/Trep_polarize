@@ -2,8 +2,8 @@
 # Build the simulated test dataset (needs samtools, bgzip, tabix, bcftools and
 # python3 with numpy on PATH, e.g. the htslib env):
 #   .test/build_test_data.sh
-# Writes .test/data/ and pre-seeds .test/results/ with the outputs of the
-# species-tree and Cactus stages (Apptainer and BUSCO downloads are not
+# Writes .test/data/ and pre-seeds .test/results/ with compleasm's and
+# Cactus's outputs (Apptainer and BUSCO downloads are not
 # needed for the test run; see README "Testing").
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -20,6 +20,6 @@ for sam in data/reads/*.sam; do
 done
 for f in results/cactus/maf/*.maf; do gzip -f "$f"; done
 # make the pre-seeded stage outputs look up to date (rerun-triggers: mtime)
-touch results/species_tree/sco_alignments results/species_tree/sco_stats.tsv \
-    results/cactus/maf/*.maf.gz
+touch results/species_tree/compleasm/*/summary.txt \
+    results/species_tree/compleasm/*/*/* results/cactus/maf/*.maf.gz
 echo "Test data in .test/data"

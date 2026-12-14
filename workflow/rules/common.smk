@@ -208,3 +208,13 @@ def outgroup_roles(sets):
         og: "; ".join(f"{o} o{i} ({', '.join(sgs)})" for (o, i), sgs in d.items())
         for og, d in acc.items()
     }
+
+
+def tree_for(lengths):
+    """Rooted reference topology: protein (aa) or 4-fold-site (4fold) lengths."""
+    return f"{TREE_DIR}/species_tree_rooted.{lengths}.nwk"
+
+
+def distances_for(lengths):
+    """Patristic distances on tree_for(lengths)."""
+    return f"{TREE_DIR}/patristic_distances.{lengths}.tsv"

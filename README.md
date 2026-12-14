@@ -25,22 +25,52 @@ so the sets can be compared.
      construction.
    - compleasm finds BUSCOs complete and single-copy in every genome
      (single-copy in each subgenome despite the tetraploid genome). Each is
-     aligned with MAFFT L-INS-i and trimmed with trimAl `-automated1`, and
-     IQ-TREE 3 builds a supermatrix tree from them, with ultrafast bootstrap
-     support (`tree.ufboot`). Supports are carried onto the rooted tree by
-     bipartition (not through re-rooting, which can move a label to the wrong
-     branch); the tree given to Cactus has no labels. On a genome-scale
-     supermatrix, UFBoot is usually 100 even where many genes disagree, so it
-     says little about gene-tree discordance (incomplete lineage sorting).
-   - Gene-tree discordance is measured separately: one IQ-TREE tree per SCO
-     (ModelFinder per locus, aBayes support), gene and likelihood site
-     concordance factors (gCF, sCF; species-tree topology and model, with
-     branch lengths re-estimated because IQ-TREE cannot fix them under
-     FreeRate +R models) on the species tree, and wASTRAL (weighted by aBayes and branch
-     length) both as its own species-tree search and scoring the
-     concatenated topology (quartet frequencies, local PP, coalescent-unit
-     branch lengths). All supports are joined onto the rooted tree by
-     bipartition (`branch_support.tsv`).
+     aligned as protein with MAFFT L-INS-i and trimmed with trimAl
+     `-automated1`.
+   - **Two data types from the same loci and columns.** Degenotate extracts
+     each genome's BUSCO CDS from compleasm's gene coordinates
+     (`detected_genes.gff`, given gene features and CDS phases by a small awk
+     step). A locus becomes a codon locus only if every genome's CDS is whole
+     codons, has no internal stop, and translates exactly to its aligned
+     protein (miniprot frameshifts fail this; `nt/codon_loci.tsv` gives the
+     reason per locus). trimAl back-translates the untrimmed protein
+     alignment with the CDS and trims it with `-automated1`, which keeps the
+     same columns as the protein trimming.
+     - **Amino acids (`aa`)**: the concatenated protein tree (IQ-TREE 3,
+       ModelFinder, ultrafast bootstrap `tree.ufboot`) is the **reference
+       topology** every support is reported on.
+     - **Codons (`nt`)**, the headline supports: more informative at
+       shallow branches, where proteins carry few informative sites (so
+       protein gene trees are noisier). A supermatrix partitioned by codon
+       position (ModelFinder per position) gives UFBoot. Codons are also more
+       prone to composition and saturation bias, which proteins mostly avoid;
+       the two data types agreeing on a branch makes systematic error an
+       unlikely explanation for either.
+   - Supports are carried onto the rooted tree by bipartition (not through
+     re-rooting, which can move a label to the wrong branch); the tree given
+     to Cactus has no labels. On a genome-scale supermatrix, UFBoot is
+     usually 100 even where many genes disagree, so it says little about
+     gene-tree discordance (incomplete lineage sorting).
+   - Gene-tree discordance is measured separately for each data type: one
+     IQ-TREE tree per locus (ModelFinder, aBayes support), gene and
+     likelihood site concordance factors (gCF, sCF) on the reference
+     topology (sCF with the data type's own concatenated model, or its
+     codon-position scheme; branch lengths re-estimated because IQ-TREE
+     cannot fix them under FreeRate +R models), and wASTRAL (weighted by
+     aBayes and branch length) both as its own species-tree search and
+     scoring the reference topology (quartet frequencies, local PP,
+     coalescent-unit branch lengths). `{aa,nt}/branch_support.tsv` also says
+     whether each reference branch is in that data type's concatenated tree.
+   - **4-fold branch lengths.** Degenotate calls the degeneracy of every CDS
+     position. A site is 4-fold when it is the third position of a kept
+     codon column and every genome has a codon there that Degenotate calls
+     4-fold degenerate. IQ-TREE re-estimates the reference topology's branch
+     lengths on these sites (fixed topology, ModelFinder). These are close to
+     neutral divergence, the scale Cactus's divergence-dependent alignment
+     parameters assume; protein branch lengths are several times shorter.
+     The codon tree must agree with the reference topology among the Cactus
+     genomes, or the run stops (`branch_support`), since the guide tree takes
+     its topology from the protein tree.
    - The tree is rooted (`tree.root`, or at the midpoint), because Cactus no
      longer accepts polytomies. The server config roots it on *Medicago
      truncatula* (tree only), so the root no longer depends on rate
@@ -51,8 +81,14 @@ so the sets can be compared.
      guide tree.
 3. **One Cactus alignment** of the two subgenomes and only the assemblies
    that an outgroup set uses (plus `cactus_extra`); every other assembly is
-   tree-only. The guide tree is the species tree pruned to those genomes,
-   with branch lengths summed over removed nodes. Then one MAF per chromosome
+   tree-only. The guide tree is the rooted species tree with 4-fold-site
+   branch lengths, pruned to those genomes, with branch lengths summed over
+   removed nodes. With `cactus.sensitive: true` (the default) a copy of the
+   image's own Cactus config with the divergence classes switched off
+   (`<divergences useDefault="1">`) is passed with `--configFile`, so every
+   subproblem uses Cactus's most sensitive LASTZ settings, in case the BUSCO
+   4-fold lengths still underestimate genome-wide divergence. Slower than
+   per-distance settings, more sensitive for the deeper outgroups. Then one MAF per chromosome
    (`cactus-hal2maf --refGenome <subgenome> --refSequence <chrom>`).
 4. **Outgroup bases** at every T. repens position, stored per genome and
    looked up by **name**, never by column position:
@@ -146,10 +182,13 @@ so the sets can be compared.
 | `est_sfs/{oset}/{chrom}/chunk{k}_rates.tsv`, `_input_stats.tsv` | est-sfs log-likelihood, rates, kappa; sites, dropped SNPs, outgroup missingness |
 | `summary/polarization_summary.{pdf,tsv}` | Spectra and resolution per set × subgenome |
 | `summary/oset_agreement.tsv`, `est_sfs_rates.tsv`, `input_checks.tsv` | Agreement between sets; all rates; all input checks |
-| `species_tree/species_tree.pdf` | Species tree with each genome's role (focal, aligned by Cactus with its positions in the outgroup sets, tree only) and UFBoot/gCF/sCF/local PP on every branch; concordance per branch (gene trees, sites, wASTRAL quartets); wASTRAL species tree; patristic-distance heatmap; outgroup-order check |
-| `species_tree/branch_support.tsv` | Per branch of the rooted tree (clade below it): UFBoot, gCF/gDF1/gDF2/gDFP, sCF/sDF1/sDF2, wASTRAL q1–q3, local PP, coalescent units, whether the wASTRAL tree has it |
-| `species_tree/locus_trees/`, `concordance/`, `astral/` | Locus trees (as written by IQ-TREE and with aBayes-only labels), IQ-TREE `.cf.stat`/`.cf.branch` files, wASTRAL trees |
-| `species_tree/species_tree_rooted.nwk`, `species_tree_rooted_support.nwk`, `outgroup_order_check.tsv`, `patristic_distances.tsv` | Rooted species tree (plain, for Cactus; and with UFBoot labels), outgroup-order check, distances |
+| `species_tree/species_tree.pdf` | Species tree with each genome's role (focal, aligned by Cactus with its positions in the outgroup sets, tree only): codon supports on 4-fold-site branch lengths (the Cactus guide tree), then amino-acid supports on protein lengths (UFBoot/gCF/sCF/local PP on every branch); concordance per branch for both data types (gene trees, sites, wASTRAL quartets); both wASTRAL species trees; 4-fold-site distance heatmap; outgroup-order check |
+| `species_tree/{aa,nt}/branch_support.tsv` | Per branch of the reference tree (clade below it), per data type: UFBoot, gCF/gDF1/gDF2/gDFP, sCF/sDF1/sDF2, wASTRAL q1–q3, local PP, coalescent units, whether the data type's concatenated and wASTRAL trees have it |
+| `species_tree/{aa,nt}/iqtree/`, `locus_trees/`, `concordance/`, `astral/` | Concatenated tree (codons: also its partition scheme), locus trees (as written by IQ-TREE and with aBayes-only labels), IQ-TREE `.cf.stat`/`.cf.branch` files, wASTRAL trees |
+| `species_tree/aa/alignments/`, `nt/alignments/`, `nt/codons.fa`, `nt/codon_loci.tsv` | Trimmed protein and codon alignments per locus; codon supermatrix; why each locus was kept or not as a codon locus |
+| `species_tree/cds/{genome}/` | Degenotate: BUSCO CDS and per-position degeneracy |
+| `species_tree/fourfold/` | 4-fold site supermatrix, sites per locus, IQ-TREE fit of the 4-fold branch lengths |
+| `species_tree/species_tree_rooted.{aa,4fold}.nwk`, `{aa,nt}/species_tree_rooted_support.nwk`, `outgroup_order_check.tsv`, `patristic_distances.{aa,4fold}.tsv` | Rooted reference tree with protein or 4-fold lengths (4fold: for Cactus), with support labels, outgroup-order check, distances |
 | `summary/cactus_qc.{pdf,tsv}` | Alignment QC: guide tree; per-genome coverage of each subgenome; raw divergence from T. repens vs species-tree distance (should rise together); coverage and divergence along every chromosome (`hal2maf.qc_window_bp` windows); reference check |
 | `cactus/guide_tree_pruned.nwk`, `cactus/seqfile.txt` | Tree pruned to the Cactus genomes; Cactus seqFile |
 | `cactus/alignment.hal`, `cactus/maf/{chrom}.maf.gz` | Whole-genome alignment and per-chromosome MAFs |
@@ -230,11 +269,13 @@ needs `--forcerun`:
 | an assembly added | nothing: its compleasm output is newer, so the SCO set and everything after it reruns (including Cactus, through the guide tree) |
 | an assembly removed | delete `species_tree/` except `species_tree/compleasm/` (the SCO set changes) |
 | `tree.lineage`/`odb` | delete `species_tree/` (the SCO set changes) |
-| `tree.ufboot`, `iqtree_model`, `iqtree_extra`, `seed` | `iqtree` |
-| `tree.locus_model` | `locus_trees` |
+| `tree.ufboot`, `iqtree_extra`, `seed` | `iqtree_aa iqtree_nt` |
+| `tree.iqtree_model` | `iqtree_aa` (the codon supermatrix always uses ModelFinder per codon position) |
+| `tree.locus_model` (used for both data types) | `locus_trees` |
 | `tree.scfl_quartets` | `concordance_factors` |
 | `tree.root` | `root_tree` |
 | outgroup sets changing which assemblies Cactus aligns, `cactus_extra` | `write_seqfile` (Cactus reruns) |
+| `cactus.sensitive` | `cactus` (its job store restarts from scratch: the config is part of the restart check) |
 
 ### Resources and known limits
 
@@ -262,10 +303,16 @@ needs `--forcerun`:
   where a progenitor's reads look heterozygous or the two samples
   disagree), are the diagnostics. The test data has no shared ancestral
   polymorphism, so it cannot show this bias.
-- **Guide tree** branch lengths are amino-acid substitutions per site, which
-  are shorter than neutral divergence. Cactus uses them only as a guide.
-  Read-based outgroups are not in the tree, so their position is not
-  checked (they are expected first).
+- **Guide tree** branch lengths are from 4-fold sites of BUSCO genes, which
+  are conserved, so they may still underestimate genome-wide divergence;
+  `cactus.sensitive` covers that for the alignment parameters. Read-based
+  outgroups are not in the tree, so their position is not checked (they
+  are expected first).
+- **Codon loci** are a subset of the protein loci: a locus where any
+  genome's CDS has a frameshift or does not translate to its protein is
+  dropped for both the codon analyses and the 4-fold sites
+  (`nt/codon_loci.tsv`). 4-fold sites need a 4-fold codon in every genome,
+  so the distant Medicago root lowers their number.
 - **Callable sites** are judged on depth only (no GQ for invariant sites).
   The upper depth bound uses mosdepth bin lower bounds, so it removes only
   positions certain to exceed it. Panel SNPs are all kept, even the ~10%
@@ -280,34 +327,49 @@ needs `--forcerun`:
 
 `.test/build_test_data.sh` simulates two 200-kb chromosomes (one per
 subgenome), 30 samples, two read-based progenitor outgroups (two BAMs each,
-at 15× and 40×), stub assemblies with an assembly table, and the truth. It
-pre-seeds 30 SCO protein alignments (about 30% of loci swap TrepOcc and
-TrepPall) and the per-chromosome Cactus MAFs, because compleasm needs a real
-BUSCO library and Cactus needs Apptainer; IQ-TREE (with UFBoot), the locus
-trees, concordance factors, wASTRAL, rooting, the order check, both reports
-and everything downstream of the MAFs run in the test. The discordant branch
-comes out at gCF 73, sCF 69, wASTRAL q1 0.73 (0.83 coalescent units). A
-stub *Medicago* assembly given by explicit path roots the tree. The MAFs it writes include
-minus-strand blocks, insertions, duplicated rows, duplicated-reference
-blocks, soft-masking and absent rows.
+at 15× and 40×), outgroup assemblies with an assembly table, and the truth.
+It also simulates 60 BUSCO-like genes as codon sequences evolved along the
+test tree (about 30% of loci swap TrepOcc and TrepPall), placed in every
+genome (inside the T. repens chromosomes, kept free of SNPs; as contigs in
+the assemblies, including a *Medicago* assembly given by explicit path that
+roots the tree), with introns split mid-codon, minus-strand genes, soft-
+masking, one locus with a frameshift in one genome and one missing from a
+genome. compleasm's outputs (`gene_marker.fasta`, `detected_genes.gff`) and
+the per-chromosome Cactus MAFs are pre-seeded, because compleasm needs a
+real BUSCO library and Cactus needs Apptainer. Everything else of the tree
+stage runs: SCO selection, MAFFT and trimAl, Degenotate, codon alignments
+and 4-fold sites, both concatenated trees, the 4-fold branch lengths, locus
+trees, concordance factors and wASTRAL for both data types, rooting, the
+order check and both reports, and everything downstream of the MAFs. The
+MAFs include minus-strand blocks, insertions, duplicated rows,
+duplicated-reference blocks, soft-masking and absent rows.
 
 ```bash
 .test/build_test_data.sh            # needs samtools/bcftools/htslib + numpy on PATH
 cd workflow
 snakemake --configfile ../.test/config_test.yaml --workflow-profile profiles/local --cores 2 \
-  --allowed-rules all subgenome_fasta iqtree root_tree locus_trees concordance_factors astral \
+  --allowed-rules all subgenome_fasta sco_fastas align_scos busco_cds codon_alignments \
+    iqtree_aa iqtree_nt fourfold_lengths root_tree locus_trees concordance_factors astral \
     branch_support check_outgroup_order plot_species_tree \
     write_seqfile plot_cactus_qc panel_snps raw_variant_spans callable_mask build_sites \
     maf_outgroup_bases read_outgroup_bases est_sfs_input run_est_sfs call_ancestral \
     concat_ancestral_calls ancestral_vcf summarize
 ```
 
-Results (Dec 2026, all 58 jobs):
+Results (Dec 2026, all 74 jobs):
 
 | Outgroup set | Resolved SNPs | Correct among resolved | REF happened to be ancestral |
 |---|---|---|---|
-| `distant` | 85–89% | 98% | 78–81% |
-| `progenitor_reads` | 98–99% | 99.6% | 78–81% |
+| `distant` | 87–88% | 98% | 78% |
+| `progenitor_reads` | 96% | 99.4% | 78% |
+
+- 59 loci were single-copy everywhere; 58 became codon loci (the frameshift
+  locus fails the translation check) with 2,630 4-fold sites. Recomputing
+  the 4-fold sites independently from the simulated CDS (genetic code, not
+  Degenotate) gives the same 2,630 sites, base for base; every codon
+  alignment translates to its trimmed protein alignment.
+- The discordant branch (TrepOcc + Tocc) comes out at gCF 78 / 78
+  (codons / amino acids), wASTRAL ~1.0 coalescent units for both.
 
 - Cactus genomes were pruned to the four used by the sets; the
   T. occidentale assembly stayed tree-only.
@@ -317,9 +379,9 @@ Results (Dec 2026, all 58 jobs):
 - A wrong outgroup order stops the run.
 - No monomorphic site fell inside a raw variant span.
 
-`snakefmt --check` and `snakemake --lint` are clean. The species-tree and
-Cactus rules have only been dry-run (full DAG: 63 jobs, `--sdm conda`
-because the sandbox has no Apptainer), not run on real data.
+`snakefmt --check` and `snakemake --lint` are clean. Cactus and compleasm
+have only been dry-run (the sandbox has no Apptainer or BUSCO library);
+`cactus_config.py` was tested against a stand-in `cactus` package.
 
 ### Versions (checked December 2026)
 
@@ -332,6 +394,7 @@ because the sandbox has no Apptainer), not run on real data.
 | IQ-TREE | 3.1.4 | Binary `iqtree3` |
 | ASTER (wASTRAL) | 1.25 | wASTRAL v1.25.3.8 |
 | MAFFT / trimAl | 7.526 / 1.5.1 | |
+| Degenotate | 1.3 | Latest (Feb 2024). Adding it moved the tree env's openjdk from 11 to 27 (used only by sepp, which compleasm calls for automatic lineage placement, not with a fixed lineage); no other tool changed. |
 | samtools / bcftools / htslib | 1.25 | |
 | Python / numpy / pandas | 3.15 / 2.5.5 / 3.1.2 | Script envs |
 | R / tidyverse | 4.5.3 / 2.0.0 | R 4.6 blocked: tidyverse 2.0.0 has only r45 builds |

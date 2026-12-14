@@ -11,13 +11,20 @@
 
 rule plot_species_tree:
     input:
-        tree=rules.branch_support.output.tree,
-        table=rules.branch_support.output.table,
-        astral=rules.branch_support.output.astral,
-        iqtree=rules.iqtree.output.iqtree,
-        distances=rules.root_tree.output.distances,
+        tree_nt=expand(rules.branch_support.output.tree, dtype="nt"),
+        table_nt=expand(rules.branch_support.output.table, dtype="nt"),
+        astral_nt=expand(rules.branch_support.output.astral, dtype="nt"),
+        tree_aa=expand(rules.branch_support.output.tree, dtype="aa"),
+        table_aa=expand(rules.branch_support.output.table, dtype="aa"),
+        astral_aa=expand(rules.branch_support.output.astral, dtype="aa"),
+        iqtree_aa=rules.iqtree_aa.output.iqtree,
+        iqtree_nt=rules.iqtree_nt.output.iqtree,
+        iqtree_4fold=rules.fourfold_lengths.output.iqtree,
+        distances=distances_for("4fold"),
         check=rules.check_outgroup_order.output,
         sco_stats=rules.sco_fastas.output.stats,
+        codon_loci=rules.codon_alignments.output.loci,
+        fourfold_stats=rules.codon_alignments.output.fourfold_stats,
     output:
         pdf=f"{TREE_DIR}/species_tree.pdf",
     log:
@@ -46,7 +53,7 @@ rule plot_species_tree:
 rule plot_cactus_qc:
     input:
         guide_tree=rules.write_seqfile.output.tree,
-        distances=rules.root_tree.output.distances,
+        distances=distances_for("4fold"),
         stats=expand(rules.maf_outgroup_bases.output.stats, chrom=CHROMOSOMES),
         windows=expand(rules.maf_outgroup_bases.output.windows, chrom=CHROMOSOMES),
     output:

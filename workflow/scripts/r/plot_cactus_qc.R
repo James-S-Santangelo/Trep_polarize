@@ -1,7 +1,7 @@
 # Cactus alignment QC, from the per-chromosome MAF parsing (maf_to_bases.py):
 # guide tree, how much of each T. repens chromosome each genome covers,
 # raw divergence from the T. repens reference (checked against the species
-# tree), both along the chromosomes, and the reference check.
+# tree's 4-fold-site distances, the same scale as the alignment's divergence), both along the chromosomes, and the reference check.
 suppressPackageStartupMessages({
   library(tidyverse)
   library(ape)
@@ -71,7 +71,8 @@ gt <- read.tree(snakemake@input[["guide_tree"]])
 draw_genome_tree(gt, labels = labels, roles = roles, focal = unname(focal_of),
                  cactus = gt$tip.label,
                  main = "Cactus guide tree (species tree pruned to the aligned genomes)",
-                 sub = "Branch lengths from the BUSCO amino-acid tree")
+                 sub = "Branch lengths: 4-fold degenerate sites of the BUSCO genes",
+                 scale_label = "substitutions / 4-fold site")
 
 # ── Page 2: coverage and divergence per genome ───────────────────────────────
 p_cov <- ggplot(og, aes(reorder(genome, tree_distance), aligned_frac, fill = subgenome)) +
@@ -84,7 +85,7 @@ print(p_cov)
 p_div <- ggplot(og, aes(tree_distance, divergence, colour = subgenome, label = genome)) +
   geom_point(size = 2) +
   geom_text(vjust = -0.8, size = 3, show.legend = FALSE) +
-  labs(x = "Species-tree distance to the subgenome (AA subs/site)",
+  labs(x = "Species-tree distance to the subgenome (4-fold sites, subs/site)",
        y = "Raw divergence from T. repens at aligned sites",
        title = "Alignment divergence vs species-tree distance",
        subtitle = paste("Should increase together; a genome far off the trend suggests",

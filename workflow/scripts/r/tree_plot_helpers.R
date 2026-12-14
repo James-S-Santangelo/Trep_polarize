@@ -11,7 +11,8 @@ ROLE_COLOURS <- c(focal = "#B03A2E", cactus = "#1F618D", tree_only = "grey45")
 draw_genome_tree <- function(tree, labels, roles, focal, cactus, main, sub,
                              read_ogs = character(), node_note = NULL,
                              red_if = function(x) rep(FALSE, length(x)),
-                             use_lengths = TRUE, shorten = character()) {
+                             use_lengths = TRUE, shorten = character(),
+                             scale_label = "substitutions / site") {
   sup <- tree$node.label
   tips <- tree$tip.label
   short_edges <- integer()
@@ -44,13 +45,20 @@ draw_genome_tree <- function(tree, labels, roles, focal, cactus, main, sub,
   sl <- short_len[tips]
   lab <- ifelse(is.na(sl), lab, sprintf("%s   (branch shortened; length %.3f)", lab, sl))
   tree$tip.label <- lab
-  op <- par(mar = c(7, 1, 4, 1))
+  leg <- c(focal = "T. repens subgenome (focal)",
+           cactus = "aligned by Cactus (used by an outgroup set)",
+           tree_only = "species tree only")
+  present <- names(leg)[names(leg) %in% unique(cat_of)]
+  # bottom margin: scale label, notes, read-based outgroups, then the colour key
+  n_lines <- use_lengths + length(node_note) + (length(read_ogs) > 0) + length(present)
+  op <- par(mar = c(n_lines + 1.5, 1, 4, 1))
   on.exit(par(op))
   depth <- if (use_lengths) max(node.depth.edgelength(tree)) else max(node.depth(tree))
+  # y from 0: room below the lowest tip for the scale bar
   plot.phylo(tree, tip.color = ROLE_COLOURS[cat_of], cex = 0.8, underscore = TRUE,
              use.edge.length = use_lengths, show.node.label = FALSE,
              label.offset = if (use_lengths) 0.0005 else 0.2, no.margin = FALSE,
-             x.lim = c(0, depth * 2.6))
+             x.lim = c(0, depth * 2.6), y.lim = c(0, Ntip(tree)))
   if (length(short_edges)) {
     edgelabels("//", edge = short_edges, frame = "none", cex = 0.9, font = 2)
   }
@@ -62,29 +70,26 @@ draw_genome_tree <- function(tree, labels, roles, focal, cactus, main, sub,
   }
   line <- 1
   if (use_lengths) {
-    add.scale.bar(cex = 0.7)
-    mtext("amino-acid substitutions / site", side = 1, line = line, adj = 0, cex = 0.7)
+    add.scale.bar(x = 0, y = 0.3, cex = 0.7)
+    mtext(scale_label, side = 1, line = line, adj = 0, cex = 0.7)
     line <- line + 1
   }
-  if (!is.null(node_note)) {
-    mtext(node_note, side = 1, line = line, adj = 0, cex = 0.7)
+  for (nn in node_note) {     # one margin line per element
+    mtext(nn, side = 1, line = line, adj = 0, cex = 0.7)
     line <- line + 1
   }
   title(main = main, cex.main = 1)
   mtext(sub, side = 3, line = 0.3, cex = 0.7)
-  leg <- c(focal = "T. repens subgenome (focal)",
-           cactus = "aligned by Cactus (used by an outgroup set)",
-           tree_only = "species tree only")
-  present <- names(leg)[names(leg) %in% unique(cat_of)]
-  # colour key in the bottom margin, right-aligned, so it never covers a tip
-  for (i in seq_along(present)) {
-    mtext(leg[[present[i]]], side = 1, line = i, adj = 1, cex = 0.7,
-          col = ROLE_COLOURS[[present[i]]])
-  }
   if (length(read_ogs)) {
     mtext(paste("Read-based outgroups (not in the tree):",
                 paste(names(read_ogs), read_ogs, sep = " = ", collapse = "; ")),
           side = 1, line = line, adj = 0, cex = 0.7)
+    line <- line + 1
+  }
+  # colour key below the notes, so it never covers a tip or a note
+  for (i in seq_along(present)) {
+    mtext(leg[[present[i]]], side = 1, line = line + i - 1, adj = 0, cex = 0.7,
+          col = ROLE_COLOURS[[present[i]]])
   }
 }
 

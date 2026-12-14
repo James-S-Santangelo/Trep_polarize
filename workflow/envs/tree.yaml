@@ -8,5 +8,6 @@ dependencies:
   - trimal=1.5.1
   - iqtree=3.1.4
   - aster=1.25             # ASTRAL-IV / wASTRAL
+  - degenotate=1.3         # BUSCO CDS and 4-fold sites (newest; last release Feb 2024)
   - biopython=1.88
   - python=3.13         # 3.14+ blocked: compleasm 0.2.10 -> sepp -> pasta has no py3.14 build (Dec 2026)
