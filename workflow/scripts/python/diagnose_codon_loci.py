@@ -86,7 +86,8 @@ def main():
             cache[g] = (prot, cds, segs, fs)
         return cache[g]
 
-    print("locus\tgenome\treason\tframeshifts\tcds_segments\tcds_len_mod3\tambiguous_bases"
+    print("locus\tgenome\treason\tframeshifts\tcds_segments\tgff_cds_len\tdegenotate_cds_len"
+          "\tcds_len_mod3\tambiguous_bases"
           "\tprotein_len\ttranslation_len\tinternal_stops\tfirst_diff_aa\tat_exon_junction"
           "\tprotein_context\ttranslation_context")
     rows = []
@@ -107,7 +108,10 @@ def main():
             junc.append(cum // 3)
         near = any(abs(first - j) <= 2 for j in junc) if first >= 0 else False
         ctx = lambda s: s[max(0, first - 5):first + 6] if first >= 0 else ""
-        row = (locus, g, why, fs.get(locus, "NA"), len(segs.get(locus, [])), len(c) % 3, amb,
+        gff_len = sum(segs.get(locus, []))
+        raw_len = len(cds.get(locus, ""))
+        row = (locus, g, why, fs.get(locus, "NA"), len(segs.get(locus, [])), gff_len, raw_len,
+               len(c) % 3, amb,
                len(p), len(t), t.count("*"), first, near, ctx(p), ctx(t))
         rows.append(row)
         print("\t".join(map(str, row)))
@@ -123,14 +127,21 @@ def main():
     diff = [r for r in rows if r[2].startswith("translation differs")]
     if diff:
         print(f"\n'translation differs' ({len(diff)}):", file=out)
-        print(f"  with ambiguous bases in the CDS: {sum(r[6] > 0 for r in diff)}", file=out)
+        print(f"  with ambiguous bases in the CDS: {sum(r[8] > 0 for r in diff)}", file=out)
         print(f"  with compleasm frameshifts > 0: {sum(r[3] not in ('0', 'NA') for r in diff)}", file=out)
-        print(f"  translation longer than protein: {sum(r[8] > r[7] for r in diff)}; "
-              f"shorter: {sum(r[8] < r[7] for r in diff)}; same length: "
-              f"{sum(r[8] == r[7] for r in diff)}", file=out)
-        print(f"  first difference within 2 aa of an exon junction: {sum(r[11] for r in diff)}",
+        print(f"  translation longer than protein: {sum(r[10] > r[9] for r in diff)}; "
+              f"shorter: {sum(r[10] < r[9] for r in diff)}; same length: "
+              f"{sum(r[10] == r[9] for r in diff)}", file=out)
+        print(f"  first difference within 2 aa of an exon junction: {sum(r[13] for r in diff)}",
               file=out)
-        print(f"  first difference at position 0: {sum(r[10] == 0 for r in diff)}", file=out)
+        print(f"  first difference at position 0: {sum(r[12] == 0 for r in diff)}", file=out)
+        print("\nwhere the CDS is lost (translation shorter):", file=out)
+        short = [r for r in diff if r[10] < r[9]]
+        full_gff = [r for r in short if r[5] >= 3 * r[9]]
+        print(f"  GFF CDS lines cover the whole protein: {len(full_gff)} "
+              f"(of these, Degenotate's CDS shorter than the GFF total: "
+              f"{sum(r[6] < r[5] for r in full_gff)})", file=out)
+        print(f"  GFF CDS lines themselves too short: {len(short) - len(full_gff)}", file=out)
 
 
 if __name__ == "__main__":
