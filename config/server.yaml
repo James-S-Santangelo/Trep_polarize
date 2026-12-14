@@ -205,7 +205,8 @@ cactus:
   threads: 32                   # Toil --maxCores
   mem_mb: 300000                # Toil --maxMemory; also the Snakemake memory request
   runtime_min: 10080
-  work_dir: /tmp                # Toil --workDir (large local scratch). EDIT
+  work_dir: /scratch/jsantang/Trep_polarize/tmp                # Toil --workDir (large local scratch). EDIT
+  image: /home/uottawa.o.univ/jsantang/singularity_containers/cactus_v3.3.0.sif
   extra: ""
 hal2maf:
   # norm keeps duplicated rows; the parser then sets a duplicated outgroup to
@@ -256,4 +257,4 @@ p_cutoff: 0.9
 # Output
 # ──────────────────────────────────────────────────────────────────────────────
 results_prefix: /scratch/jsantang/Trep_polarize/results    # EDIT
-log_prefix: /scratch/jsantang//Trep_polarize/logs           # EDIT
+log_prefix: /scratch/jsantang/Trep_polarize/logs           # EDIT
