@@ -34,6 +34,8 @@ sco_shared <- read_tsv(snakemake@input[["sco_stats"]], show_col_types = FALSE) |
   filter(genome == "shared_by_all") |> pull(single_copy_buscos)
 codon_loci <- read_tsv(snakemake@input[["codon_loci"]], show_col_types = FALSE)
 n_codon <- sum(codon_loci$status == "kept")
+n_masked <- sum(lengths(str_split(codon_loci$masked[codon_loci$status == "kept" &
+                                                    !is.na(codon_loci$masked)], "; ")))
 n_4fold <- sum(read_tsv(snakemake@input[["fourfold_stats"]], show_col_types = FALSE)$fourfold_sites)
 
 sup_note <- function(what) c(
@@ -57,7 +59,8 @@ draw_genome_tree(
   focal = focal, cactus = cactus,
   main = "Species tree: codon supports, 4-fold-site branch lengths (Cactus guide tree)",
   sub = paste(c(
-    paste(n_codon, "codon loci of", sco_shared, "single-copy BUSCOs"),
+    paste0(n_codon, " codon loci of ", sco_shared, " single-copy BUSCOs (", n_masked,
+           " genome copies masked)"),
     paste(n_4fold, "4-fold sites"),
     if (!is.na(model_4f)) paste("4-fold model", model_4f),
     "codon supermatrix partitioned by codon position",

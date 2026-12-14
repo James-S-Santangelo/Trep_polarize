@@ -82,6 +82,7 @@ tree:
   iqtree_extra: ""
   # Gene-tree discordance (locus trees, gCF/sCF, wASTRAL)
   locus_model: MFP              # IQ-TREE -m per locus tree (ModelFinder by default)
+  codon_max_masked: 2           # codon loci: genomes that may be masked (failing CDS) before the locus is dropped
   locus_threads: 2             # locus trees run in parallel, 1 thread each
   scfl_quartets: 100            # quartets per branch for likelihood sCF (--scfl)
   astral_threads: 2

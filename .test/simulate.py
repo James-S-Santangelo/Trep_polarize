@@ -58,7 +58,11 @@ def simulate_genes(n=60, codons=150, seed=21):
     intron split mid-codon for every third locus, minus strand for every
     fourth. Locus 5: Tprat has a 1-base insertion in its CDS (a miniprot
     frameshift) while its protein is the intended one, so the codon step must
-    drop the locus. Locus 7: absent from Mtrun (not single-copy everywhere).
+    mask Tprat there. Locus 7: absent from Mtrun (not single-copy
+    everywhere). Loci with k % 5 == 2 (Mtrun) and k % 10 == 4 (TrepOcc):
+    miniprot's quirk for alignments that do not end at a stop codon: the gene
+    continues past the protein, the CDS lines stop at the last aligned codon,
+    and the marker protein carries one extra residue (the next codon's).
     """
     r = np.random.default_rng(seed)
 
@@ -89,24 +93,33 @@ def simulate_genes(n=60, codons=150, seed=21):
         if k == 5:
             c = genomic_cds["Tprat"]
             genomic_cds["Tprat"] = c[:200] + "A" + c[200:]
+        tail = {}
+        for g in [g for g, on in (("Mtrun", k % 5 == 2), ("TrepOcc", k % 10 == 4)) if on]:
+            if g in cds:
+                nxt = SENSE[int(r.integers(0, len(SENSE)))]
+                genomic_cds[g] = cds[g]
+                tail[g] = nxt + "".join(SENSE[i] for i in r.integers(0, len(SENSE), 5)) + "TGA"
+                prot[g] = prot[g] + CODE[nxt]
         if k == 7:
-            for d in (cds, prot, genomic_cds):
-                d.pop("Mtrun")
+            for d in (cds, prot, genomic_cds, tail):
+                d.pop("Mtrun", None)
         intron = None
         if k % 3 == 0:
             intron = (151, "GTAAGT" + "".join("ACGT"[i] for i in r.integers(0, 4, 48)) + "TTTCAG")
         loci.append({"busco": f"{3000 + k}at3193", "cds": genomic_cds, "prot": prot,
-                     "intron": intron, "minus": k % 4 == 1})
+                     "tail": tail, "intron": intron, "minus": k % 4 == 1})
     return loci
 
 
 def gene_genomic(locus, g):
-    """Genomic sequence (gene strand) and exon spans relative to its start."""
+    """Genomic sequence (gene strand) and exon spans (the CDS lines) relative
+    to its start; a tail is genome sequence after the CDS lines."""
     c = locus["cds"][g]
+    t = locus["tail"].get(g, "")
     if locus["intron"]:
         cut, intr = locus["intron"]
-        return c[:cut] + intr + c[cut:], [(0, cut), (cut + len(intr), len(c) + len(intr))]
-    return c, [(0, len(c))]
+        return c[:cut] + intr + c[cut:] + t, [(0, cut), (cut + len(intr), len(c) + len(intr))]
+    return c + t, [(0, len(c))]
 
 
 def place_gene(locus, g, contig, start0, gff, markers, seq_out):

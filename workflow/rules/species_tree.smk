@@ -154,13 +154,15 @@ rule busco_cds:
     """
     Degenotate, per genome: the CDS of every single-copy BUSCO compleasm
     called (from its detected_genes.gff), then the degeneracy (0/2/3/4-fold)
-    of every CDS position. compleasm's GFF has no gene features and no CDS
-    phase, which Degenotate needs; the awk script adds them (phase 0: miniprot
-    CDS start on a codon boundary, and Degenotate reads only the first CDS's
-    phase). FASTA headers are cut at the first space (-d " ").
+    of every CDS position. compleasm_gff_for_degenotate.py first adds the gene
+    features and CDS phases Degenotate needs, and restores the last codon
+    where miniprot's CDS lines stop one codon short of its translated protein
+    (alignments not ending at a stop codon). FASTA headers are cut at the
+    first space (-d " ").
     """
     input:
         gff=rules.compleasm_run.output.gff,
+        markers=rules.compleasm_run.output.markers,
         fasta=genome_fasta,
     output:
         cds=f"{TREE_DIR}/cds/{{genome}}/cds.fa",
@@ -173,13 +175,14 @@ rule busco_cds:
         mem_mb=lambda w, attempt: attempt * TREE["mem_mb"],
         runtime=lambda w, attempt: attempt * TREE["runtime_min"],
     params:
-        awk=f"{workflow.basedir}/scripts/awk/compleasm_gff_for_degenotate.awk",
+        script=f"{workflow.basedir}/scripts/python/compleasm_gff_for_degenotate.py",
         work=lambda w, output: f"{os.path.dirname(output.cds)}/work",
     shell:
         """
         (
             rm -rf {params.work} && mkdir -p {params.work}
-            awk -f {params.awk} {input.gff} >{params.work}/genes.gff
+            python3 {params.script} --gff {input.gff} --markers {input.markers} \
+                --out {params.work}/genes.gff
             degenotate.py -a {params.work}/genes.gff -g {input.fasta} -d " " \
                 -o {params.work}/extract -c {output.cds} --overwrite
             degenotate.py -s {output.cds} -o {params.work}/degeneracy --overwrite
@@ -194,15 +197,18 @@ rule busco_cds:
 
 rule codon_alignments:
     """
-    Codon alignments of the protein alignments' loci. A locus is kept only if
-    every genome's CDS (terminal stop removed) is a whole number of codons
-    with no internal stop and translates to exactly its aligned protein
-    (miniprot frameshifts fail this). trimAl back-translates the untrimmed
-    protein alignment with the CDS and trims it with -automated1, which keeps
-    the same columns as the protein trimming. Then: the trimmed codon
-    alignments concatenated, with codon-position charsets; and the 4-fold
-    supermatrix: third positions of kept codon columns where every genome has
-    a base Degenotate calls 4-fold degenerate.
+    Codon alignments of the protein alignments' loci. A genome's copy passes
+    when its CDS (terminal stop removed) is a whole number of codons with no
+    internal stop and translates to exactly its aligned protein (in-frame
+    stops and miniprot frameshifts fail). A failing genome is masked in that
+    locus (left out of its codon alignment and gene tree, missing data in the
+    supermatrices); a locus with more than tree.codon_max_masked failing
+    genomes is dropped. trimAl back-translates the untrimmed protein alignment
+    with the CDS (masked genomes as N codons) and trims it with -automated1,
+    which keeps the same columns as the protein trimming. Then: the trimmed
+    codon alignments concatenated, with codon-position charsets; and the
+    4-fold supermatrix: third positions of kept codon columns where every
+    unmasked genome has a base Degenotate calls 4-fold degenerate.
     """
     input:
         untrimmed=rules.align_scos.output.untrimmed,
@@ -236,13 +242,14 @@ rule codon_alignments:
         degeneracy=lambda w, input: " ".join(
             f"--degeneracy {g}={p}" for g, p in zip(TREE_GENOMES, input.degeneracy)
         ),
+        max_masked=TREE.get("codon_max_masked", 2),
     shell:
         """
         (
             rm -rf {params.work} {output.alignments}
             mkdir -p {params.work}/cds {params.work}/full {params.work}/cols {output.alignments}
             python3 {params.loci_script} --aln-dir {input.untrimmed} \
-                --keep-dir {input.trimmed} {params.cds} \
+                --keep-dir {input.trimmed} {params.cds} --max-masked {params.max_masked} \
                 --outdir {params.work}/cds --table {output.loci}
             export UNTR={input.untrimmed} OUTD={output.alignments} WORK={params.work}
             find {params.work}/cds -name '*.fa' -print0 | xargs -0 -P {threads} -I FILE bash -c '
@@ -253,6 +260,7 @@ rule codon_alignments:
               trimal -in "$UNTR/$b.fa" -automated1 -colnumbering -out /dev/null \
                 | grep "^#ColumnsMap" | cut -f2 > "$WORK/cols/$b.txt"'
             python3 {params.sites_script} --codon-dir {output.alignments} \
+                --loci-table {output.loci} \
                 --full-dir {params.work}/full --cols-dir {params.work}/cols \
                 {params.degeneracy} --concat {output.concat} \
                 --partitions {output.partitions} --fourfold {output.fourfold} \

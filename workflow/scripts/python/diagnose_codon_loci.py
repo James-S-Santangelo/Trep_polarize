@@ -49,14 +49,22 @@ def main():
     d = a.dir
 
     failed = []
+    n_loci = n_dropped = 0
     with open(f"{d}/nt/codon_loci.tsv") as fh:
-        next(fh)
+        hdr = next(fh).rstrip("\n").split("\t")
         for line in fh:
-            locus, status = line.rstrip("\n").split("\t", 1)
-            if status != "kept":
-                g, _, why = status.partition(": ")
-                failed.append((locus, g, why))
-    n_loci = sum(1 for _ in open(f"{d}/nt/codon_loci.tsv")) - 1
+            f = line.rstrip("\n").split("\t")
+            n_loci += 1
+            if len(hdr) == 2:  # older table: locus, status ("kept" or "genome: reason")
+                if f[1] != "kept":
+                    g, _, why = f[1].partition(": ")
+                    failed.append((f[0], g, why))
+                    n_dropped += 1
+                continue
+            n_dropped += f[1] == "dropped"
+            for m in (f[2].split("; ") if len(f) > 2 and f[2] else []):
+                g, _, why = m.partition(": ")
+                failed.append((f[0], g, why))
 
     cache = {}
 
@@ -117,7 +125,8 @@ def main():
         print("\t".join(map(str, row)))
 
     out = sys.stderr
-    print(f"\n{len(failed)} of {n_loci} loci failed", file=out)
+    print(f"\n{len(failed)} failing genome copies; {n_dropped} of {n_loci} loci dropped",
+          file=out)
     print("\nfailures by genome:", file=out)
     for g, n in Counter(r[1] for r in rows).most_common():
         print(f"  {g}\t{n}", file=out)

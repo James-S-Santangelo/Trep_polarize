@@ -29,12 +29,22 @@ so the sets can be compared.
      `-automated1`.
    - **Two data types from the same loci and columns.** Degenotate extracts
      each genome's BUSCO CDS from compleasm's gene coordinates
-     (`detected_genes.gff`, given gene features and CDS phases by a small awk
-     step). A locus becomes a codon locus only if every genome's CDS is whole
-     codons, has no internal stop, and translates exactly to its aligned
-     protein (miniprot frameshifts fail this; `nt/codon_loci.tsv` gives the
-     reason per locus). trimAl back-translates the untrimmed protein
-     alignment with the CDS and trims it with `-automated1`, which keeps the
+     (`detected_genes.gff`). A small step first adds the gene features and
+     CDS phases Degenotate needs, and restores a codon miniprot leaves out:
+     when its alignment does not end at a stop codon, miniprot's translated
+     protein (compleasm's marker protein) has one residue more than its CDS
+     lines, the translation of the next codon, so the 3' CDS line is extended
+     by that codon. (Without this, 817 of 1,326 loci failed on the server,
+     683 of them because of Medicago, whose C-termini differ most from the
+     BUSCO reference proteins.) A genome's copy is used only if its CDS is
+     whole codons, has no internal stop, and translates exactly to its
+     aligned protein; a failing copy (in-frame stop, frameshift) is masked
+     in that locus (left out of its codon alignment and gene tree, gaps in
+     the supermatrices), and a locus with more than `tree.codon_max_masked`
+     (default 2) failing copies is dropped (`nt/codon_loci.tsv`).
+     `diagnose_codon_loci.py` explains each failing copy. trimAl
+     back-translates the untrimmed protein alignment with the CDS (masked
+     copies as N codons) and trims it with `-automated1`, which keeps the
      same columns as the protein trimming.
      - **Amino acids (`aa`)**: the concatenated protein tree (IQ-TREE 3,
        ModelFinder, ultrafast bootstrap `tree.ufboot`) is the **reference
@@ -63,8 +73,8 @@ so the sets can be compared.
      whether each reference branch is in that data type's concatenated tree.
    - **4-fold branch lengths.** Degenotate calls the degeneracy of every CDS
      position. A site is 4-fold when it is the third position of a kept
-     codon column and every genome has a codon there that Degenotate calls
-     4-fold degenerate. IQ-TREE re-estimates the reference topology's branch
+     codon column and every unmasked genome has a codon there that
+     Degenotate calls 4-fold degenerate. IQ-TREE re-estimates the reference topology's branch
      lengths on these sites (fixed topology, ModelFinder). These are close to
      neutral divergence, the scale Cactus's divergence-dependent alignment
      parameters assume; protein branch lengths are several times shorter.
@@ -255,8 +265,11 @@ Before the first full run:
   key; unset = pull from quay.io). The `.sif` must be under a bound path.
 
 **What reruns** (`rerun-triggers: mtime`): new outgroup sets and new
-chromosomes are new targets. Config values are not tracked, so a change
-needs `--forcerun`:
+chromosomes are new targets. Config values, code and a rule's list of
+inputs are not tracked: after a pipeline update that changes what a rule
+reads or does, an existing output is not redone (even if its new inputs do
+not exist yet), so `--forcerun` the changed rule or delete its outputs. A
+config change also needs `--forcerun`:
 
 | Changed | `--forcerun` |
 |---|---|
@@ -272,6 +285,7 @@ needs `--forcerun`:
 | `tree.ufboot`, `iqtree_extra`, `seed` | `iqtree_aa iqtree_nt` |
 | `tree.iqtree_model` | `iqtree_aa` (the codon supermatrix always uses ModelFinder per codon position) |
 | `tree.locus_model` (used for both data types) | `locus_trees` |
+| `tree.codon_max_masked` | `codon_alignments` |
 | `tree.scfl_quartets` | `concordance_factors` |
 | `tree.root` | `root_tree` |
 | outgroup sets changing which assemblies Cactus aligns, `cactus_extra` | `write_seqfile` (Cactus reruns) |
@@ -308,11 +322,10 @@ needs `--forcerun`:
   `cactus.sensitive` covers that for the alignment parameters. Read-based
   outgroups are not in the tree, so their position is not checked (they
   are expected first).
-- **Codon loci** are a subset of the protein loci: a locus where any
-  genome's CDS has a frameshift or does not translate to its protein is
-  dropped for both the codon analyses and the 4-fold sites
-  (`nt/codon_loci.tsv`). 4-fold sites need a 4-fold codon in every genome,
-  so the distant Medicago root lowers their number.
+- **Codon loci**: a genome copy with an in-frame stop or frameshift is
+  masked in that locus, so codon gene trees can lack a taxon (gCF and
+  wASTRAL handle this). 4-fold sites need a 4-fold codon in every unmasked
+  genome, so the distant Medicago root lowers their number.
 - **Callable sites** are judged on depth only (no GQ for invariant sites).
   The upper depth bound uses mosdepth bin lower bounds, so it removes only
   positions certain to exceed it. Panel SNPs are all kept, even the ~10%
@@ -334,7 +347,8 @@ genome (inside the T. repens chromosomes, kept free of SNPs; as contigs in
 the assemblies, including a *Medicago* assembly given by explicit path that
 roots the tree), with introns split mid-codon, minus-strand genes, soft-
 masking, one locus with a frameshift in one genome and one missing from a
-genome. compleasm's outputs (`gene_marker.fasta`, `detected_genes.gff`) and
+genome, and genes where miniprot's CDS lines stop one codon short of its
+protein. compleasm's outputs (`gene_marker.fasta`, `detected_genes.gff`) and
 the per-chromosome Cactus MAFs are pre-seeded, because compleasm needs a
 real BUSCO library and Cactus needs Apptainer. Everything else of the tree
 stage runs: SCO selection, MAFFT and trimAl, Degenotate, codon alignments
@@ -363,11 +377,13 @@ Results (Dec 2026, all 74 jobs):
 | `distant` | 87–88% | 98% | 78% |
 | `progenitor_reads` | 96% | 99.4% | 78% |
 
-- 59 loci were single-copy everywhere; 58 became codon loci (the frameshift
-  locus fails the translation check) with 2,630 4-fold sites. Recomputing
-  the 4-fold sites independently from the simulated CDS (genetic code, not
-  Degenotate) gives the same 2,630 sites, base for base; every codon
-  alignment translates to its trimmed protein alignment.
+- 59 loci were single-copy everywhere and all 59 became codon loci: the
+  frameshifted Tprat copy was masked, and the CDS of the 17 simulated
+  miniprot cases (11 Mtrun, 6 TrepOcc, both strands) were extended by their
+  missing codon. Recomputing the 4-fold sites independently from the
+  simulated CDS (genetic code, not Degenotate) gives the same 2,679 sites,
+  base for base; every codon alignment translates to its trimmed protein
+  alignment, and the masked copy is absent from its locus alignment.
 - The discordant branch (TrepOcc + Tocc) comes out at gCF 78 / 78
   (codons / amino acids), wASTRAL ~1.0 coalescent units for both.
 
