@@ -30,6 +30,14 @@ so the sets can be compared.
      branch); the tree given to Cactus has no labels. On a genome-scale
      supermatrix, UFBoot is usually 100 even where many genes disagree, so it
      says little about gene-tree discordance (incomplete lineage sorting).
+   - Gene-tree discordance is measured separately: one IQ-TREE tree per SCO
+     (ModelFinder per locus, aBayes support), gene and likelihood site
+     concordance factors (gCF, sCF; species-tree model and branch lengths
+     fixed) on the species tree, and wASTRAL (weighted by aBayes and branch
+     length) both as its own species-tree search and scoring the
+     concatenated topology (quartet frequencies, local PP, coalescent-unit
+     branch lengths). All supports are joined onto the rooted tree by
+     bipartition (`branch_support.tsv`).
    - The tree is rooted (`tree.root`, or at the midpoint), because Cactus no
      longer accepts polytomies.
 3. **One Cactus alignment** of the two subgenomes and only the assemblies
@@ -129,7 +137,9 @@ so the sets can be compared.
 | `est_sfs/{oset}/{chrom}/chunk{k}_rates.tsv`, `_input_stats.tsv` | est-sfs log-likelihood, rates, kappa; sites, dropped SNPs, outgroup missingness |
 | `summary/polarization_summary.{pdf,tsv}` | Spectra and resolution per set × subgenome |
 | `summary/oset_agreement.tsv`, `est_sfs_rates.tsv`, `input_checks.tsv` | Agreement between sets; all rates; all input checks |
-| `species_tree/species_tree.pdf` | Species tree with each genome's role (focal, aligned by Cactus with its positions in the outgroup sets, tree only), patristic-distance heatmap, outgroup-order check |
+| `species_tree/species_tree.pdf` | Species tree with each genome's role (focal, aligned by Cactus with its positions in the outgroup sets, tree only) and UFBoot/gCF/sCF/local PP on every branch; concordance per branch (gene trees, sites, wASTRAL quartets); wASTRAL species tree; patristic-distance heatmap; outgroup-order check |
+| `species_tree/branch_support.tsv` | Per branch of the rooted tree (clade below it): UFBoot, gCF/gDF1/gDF2/gDFP, sCF/sDF1/sDF2, wASTRAL q1–q3, local PP, coalescent units, whether the wASTRAL tree has it |
+| `species_tree/locus_trees/`, `concordance/`, `astral/` | Locus trees (as written by IQ-TREE and with aBayes-only labels), IQ-TREE `.cf.stat`/`.cf.branch` files, wASTRAL trees |
 | `species_tree/species_tree_rooted.nwk`, `species_tree_rooted_support.nwk`, `outgroup_order_check.tsv`, `patristic_distances.tsv` | Rooted species tree (plain, for Cactus; and with UFBoot labels), outgroup-order check, distances |
 | `summary/cactus_qc.{pdf,tsv}` | Alignment QC: guide tree; per-genome coverage of each subgenome; raw divergence from T. repens vs species-tree distance (should rise together); coverage and divergence along every chromosome (`hal2maf.qc_window_bp` windows); reference check |
 | `cactus/guide_tree_pruned.nwk`, `cactus/seqfile.txt` | Tree pruned to the Cactus genomes; Cactus seqFile |
@@ -205,6 +215,8 @@ needs `--forcerun`:
 | an outgroup set's members or order | delete `est_sfs/{oset}` and `ancestral_alleles/{oset}` |
 | assemblies, `tree.lineage`/`odb` | delete `species_tree/` (the SCO set changes) |
 | `tree.ufboot`, `iqtree_model`, `iqtree_extra`, `seed` | `iqtree` |
+| `tree.locus_model` | `locus_trees` |
+| `tree.scfl_quartets` | `concordance_factors` |
 | `tree.root` | `root_tree` |
 | outgroup sets changing which assemblies Cactus aligns, `cactus_extra` | `write_seqfile` (Cactus reruns) |
 
@@ -246,11 +258,12 @@ needs `--forcerun`:
 `.test/build_test_data.sh` simulates two 200-kb chromosomes (one per
 subgenome), 30 samples, two read-based progenitor outgroups (two BAMs each,
 at 15× and 40×), stub assemblies with an assembly table, and the truth. It
-pre-seeds the IQ-TREE tree (with UFBoot labels) and the per-chromosome
-Cactus MAFs, because compleasm needs a real BUSCO library and Cactus needs
-Apptainer; rooting, the order check, both reports and everything downstream
-of the MAFs run in the test. The IQ-TREE rule itself (with `-B 1000`) was
-run separately on small alignments. The MAFs it writes include
+pre-seeds 30 SCO protein alignments (about 30% of loci swap TrepOcc and
+TrepPall) and the per-chromosome Cactus MAFs, because compleasm needs a real
+BUSCO library and Cactus needs Apptainer; IQ-TREE (with UFBoot), the locus
+trees, concordance factors, wASTRAL, rooting, the order check, both reports
+and everything downstream of the MAFs run in the test. The discordant branch
+comes out at gCF 73, sCF 70, wASTRAL q1 0.73 (0.83 coalescent units). The MAFs it writes include
 minus-strand blocks, insertions, duplicated rows, duplicated-reference
 blocks, soft-masking and absent rows.
 
@@ -258,13 +271,14 @@ blocks, soft-masking and absent rows.
 .test/build_test_data.sh            # needs samtools/bcftools/htslib + numpy on PATH
 cd workflow
 snakemake --configfile ../.test/config_test.yaml --workflow-profile profiles/local --cores 2 \
-  --allowed-rules all subgenome_fasta root_tree check_outgroup_order plot_species_tree \
+  --allowed-rules all subgenome_fasta iqtree root_tree locus_trees concordance_factors astral \
+    branch_support check_outgroup_order plot_species_tree \
     write_seqfile plot_cactus_qc panel_snps raw_variant_spans callable_mask build_sites \
     maf_outgroup_bases read_outgroup_bases est_sfs_input run_est_sfs call_ancestral \
     concat_ancestral_calls ancestral_vcf summarize
 ```
 
-Results (Dec 2026, all 53 jobs):
+Results (Dec 2026, all 58 jobs):
 
 | Outgroup set | Resolved SNPs | Correct among resolved | REF happened to be ancestral |
 |---|---|---|---|
@@ -292,6 +306,7 @@ because the sandbox has no Apptainer), not run on real data.
 | est-sfs | 2.04 | Latest. Needs gsl < 2.8, so it has its own env without bcftools. |
 | compleasm | 0.2.10 (odb12) | Its tree env is held at Python 3.13 (sepp → pasta has no 3.14 build) |
 | IQ-TREE | 3.1.4 | Binary `iqtree3` |
+| ASTER (wASTRAL) | 1.25 | wASTRAL v1.25.3.8 |
 | MAFFT / trimAl | 7.526 / 1.5.1 | |
 | samtools / bcftools / htslib | 1.25 | |
 | Python / numpy / pandas | 3.15 / 2.5.5 / 3.1.2 | Script envs |

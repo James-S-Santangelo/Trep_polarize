@@ -237,16 +237,33 @@ def main():
         with open(f"{o}/mosdepth/{proj}/{smp}.quantized.bed", "w") as fh:
             for r in rows:
                 fh.write("\t".join(map(str, r)) + "\n")
-    os.makedirs(f"{a.resultsdir}/species_tree/iqtree", exist_ok=True)
-    # unrooted IQ-TREE tree with UFBoot labels, as IQ-TREE writes it (root_tree
-    # and the order check run in the test)
-    with open(f"{a.resultsdir}/species_tree/iqtree/scos.treefile", "w") as fh:
-        fh.write("(TrepOcc:0.01,Tocc:0.01,(TrepPall:0.03,(Tprat:0.06,Tfrag:0.12)87:0.03)100:0.02);\n")
-    with open(f"{a.resultsdir}/species_tree/iqtree/scos.iqtree", "w") as fh:
-        fh.write("Input data: 5 sequences with 720000 amino-acid sites\n"
-                 "Best-fit model according to BIC: Q.plant+I+R4\n")
+    # SCO protein alignments (the species-tree steps from IQ-TREE on run in
+    # the test): ((((TrepOcc,Tocc),TrepPall),Tprat),Tfrag), with ~30% of loci
+    # swapping TrepOcc and TrepPall to give measurable discordance
+    aa = "ACDEFGHIKLMNPQRSTVWY"
+    rng_aa = np.random.default_rng(7)
+    def ev(seq, d):
+        hit = rng_aa.random(len(seq)) < d
+        out = seq.copy()
+        out[hit] = rng_aa.integers(0, 20, hit.sum())
+        return out
+    aln_dir = f"{a.resultsdir}/species_tree/sco_alignments"
+    os.makedirs(aln_dir, exist_ok=True)
+    for g in range(30):
+        root = rng_aa.integers(0, 20, 250)
+        tfrag = ev(root, 0.15)
+        n1 = ev(root, 0.03)
+        tprat = ev(n1, 0.10)
+        n2 = ev(n1, 0.03)
+        a1, a2 = ("TrepPall", "TrepOcc") if rng_aa.random() < 0.3 else ("TrepOcc", "TrepPall")
+        n3 = ev(n2, 0.02)
+        seqs = {a1: ev(n3, 0.02), "Tocc": ev(n3, 0.02), a2: ev(n2, 0.04),
+                "Tprat": tprat, "Tfrag": tfrag}
+        with open(f"{aln_dir}/{3000 + g}.fa", "w") as fh:
+            for name in ["TrepOcc", "TrepPall", "Tocc", "Tprat", "Tfrag"]:
+                fh.write(f">{name}\n{''.join(aa[k] for k in seqs[name])}\n")
     with open(f"{a.resultsdir}/species_tree/sco_stats.tsv", "w") as fh:
-        fh.write("genome\tsingle_copy_buscos\nTrepOcc\t1500\nshared_by_all\t1352\n")
+        fh.write("genome\tsingle_copy_buscos\nTrepOcc\t30\nshared_by_all\t30\n")
     with open(f"{o}/chromosomes.tsv", "w") as fh:
         fh.write("chrom\tname\tsubgenome\n")
         for c, sg in chroms.items():

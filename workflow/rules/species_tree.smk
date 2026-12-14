@@ -190,7 +190,6 @@ rule root_tree:
         rules.iqtree.output.tree,
     output:
         tree=f"{TREE_DIR}/species_tree_rooted.nwk",
-        support=f"{TREE_DIR}/species_tree_rooted_support.nwk",
         distances=f"{TREE_DIR}/patristic_distances.tsv",
     log:
         f"{LOGS}/root_tree/root_tree.log",
@@ -202,8 +201,188 @@ rule root_tree:
     shell:
         """
         python3 {params.script} --tree {input} --root {params.root} \
-            --out {output.tree} --support-tree {output.support} \
-            --distances {output.distances} &>{log}
+            --out {output.tree} --distances {output.distances} &>{log}
+        """
+
+
+# ── Gene-tree discordance: locus trees, concordance factors, wASTRAL ─────────
+# On a ~1,350-gene supermatrix UFBoot is ~100 almost everywhere, so it says
+# nothing about how many genes disagree with a branch (incomplete lineage
+# sorting, introgression, gene-tree error). These rules measure that.
+
+
+rule locus_trees:
+    """
+    One IQ-TREE tree per SCO alignment (ModelFinder per locus by default, aBayes
+    support), run in parallel within the job. Writes the trees in alignment
+    order, their names, and a copy with only the aBayes value as node label
+    (IQ-TREE writes "aLRT/aBayes" labels with the aLRT field empty, which
+    wASTRAL cannot read).
+    """
+    input:
+        rules.align_scos.output,
+    output:
+        trees=f"{TREE_DIR}/locus_trees/loci.treefile",
+        abayes=f"{TREE_DIR}/locus_trees/loci_abayes.treefile",
+        names=f"{TREE_DIR}/locus_trees/loci_names.txt",
+    log:
+        f"{LOGS}/locus_trees/locus_trees.log",
+    benchmark:
+        f"{BENCH}/locus_trees/locus_trees.tsv"
+    conda:
+        "../envs/tree.yaml"
+    threads: TREE["locus_threads"]
+    resources:
+        mem_mb=lambda w, attempt: attempt * TREE["mem_mb"],
+        runtime=lambda w, attempt: attempt * TREE["runtime_min"],
+    params:
+        work=lambda w, output: f"{os.path.dirname(output.trees)}/work",
+        model=TREE["locus_model"],
+        seed=TREE["seed"],
+    shell:
+        """
+        (
+            rm -rf {params.work} && mkdir -p {params.work}/aln {params.work}/runs
+            for f in {input}/*.fa; do ln -s "$(readlink -f "$f")" {params.work}/aln/; done
+            export RUNS={params.work}/runs MODEL="{params.model}" SEED={params.seed}
+            find {params.work}/aln -name '*.fa' -print0 | xargs -0 -P {threads} -I FILE bash -c '
+                set -euo pipefail
+                b=$(basename FILE .fa)
+                iqtree3 -s FILE --seqtype AA -m "$MODEL" --abayes -T 1 \
+                    --seed "$SEED" --prefix "$RUNS/$b" --quiet --redo'
+            : >{output.trees}
+            : >{output.names}
+            for f in {params.work}/aln/*.fa; do
+                b=$(basename "$f" .fa)
+                cat "{params.work}/runs/$b.treefile" >>{output.trees}
+                echo "$b" >>{output.names}
+            done
+            sed -E 's#\\)/([0-9.eE+-]+)#)\\1#g' {output.trees} >{output.abayes}
+            n=$(wc -l <{output.trees})
+            echo "Locus trees: $n"
+            [ "$n" -eq "$(find {params.work}/aln -name '*.fa' | wc -l)" ]
+            rm -rf {params.work}
+        ) &>{log}
+        """
+
+
+rule concordance_factors:
+    """
+    Gene (gCF, from the locus trees) and site (likelihood-based sCF, from the
+    concatenated alignment with the species-tree model and branch lengths
+    fixed) concordance factors for every branch of the IQ-TREE species tree.
+    """
+    input:
+        tree=rules.iqtree.output.tree,
+        report=rules.iqtree.output.iqtree,
+        loci=rules.locus_trees.output.trees,
+        aln=rules.align_scos.output,
+    output:
+        gcf_stat=f"{TREE_DIR}/concordance/gcf.cf.stat",
+        gcf_branch=f"{TREE_DIR}/concordance/gcf.cf.branch",
+        scf_stat=f"{TREE_DIR}/concordance/scf.cf.stat",
+        scf_branch=f"{TREE_DIR}/concordance/scf.cf.branch",
+    log:
+        f"{LOGS}/concordance_factors/concordance_factors.log",
+    benchmark:
+        f"{BENCH}/concordance_factors/concordance_factors.tsv"
+    conda:
+        "../envs/tree.yaml"
+    threads: TREE["iqtree_threads"]
+    resources:
+        mem_mb=lambda w, attempt: attempt * TREE["mem_mb"],
+        runtime=lambda w, attempt: attempt * TREE["runtime_min"],
+    params:
+        gcf=lambda w, output: output.gcf_stat.removesuffix(".cf.stat"),
+        scf=lambda w, output: output.scf_stat.removesuffix(".cf.stat"),
+        aln=lambda w, output: f"{os.path.dirname(output.gcf_stat)}/alignments",
+        quartets=TREE["scfl_quartets"],
+        seed=TREE["seed"],
+    shell:
+        """
+        (
+            rm -rf {params.aln} && mkdir -p {params.aln}
+            for f in {input.aln}/*.fa; do ln -s "$(readlink -f "$f")" {params.aln}/; done
+            M=$(grep -m1 -E '^(Best-fit model according to [A-Za-z]+|Model of substitution):' \
+                {input.report} | sed 's/^[^:]*: *//')
+            echo "Species-tree model: $M"
+            [ -n "$M" ]
+            iqtree3 -t {input.tree} --gcf {input.loci} --prefix {params.gcf} --redo
+            iqtree3 -te {input.tree} -s {params.aln} --seqtype AA -m "$M" -blfix \
+                --scfl {params.quartets} -T {threads} --seed {params.seed} \
+                --prefix {params.scf} --redo
+            rm -rf {params.aln}
+        ) &>{log}
+        """
+
+
+rule astral:
+    """
+    wASTRAL (hybrid weighting by aBayes support and branch length): its own
+    species-tree search, and the rooted concatenated topology scored with the
+    locus trees (quartet frequencies, local PP, coalescent-unit lengths).
+    """
+    input:
+        loci=rules.locus_trees.output.abayes,
+        tree=rules.root_tree.output.tree,
+    output:
+        search=f"{TREE_DIR}/astral/wastral_species_tree.tre",
+        scored=f"{TREE_DIR}/astral/wastral_scored_concat_tree.tre",
+    log:
+        f"{LOGS}/astral/astral.log",
+    benchmark:
+        f"{BENCH}/astral/astral.tsv"
+    conda:
+        "../envs/tree.yaml"
+    threads: TREE["astral_threads"]
+    resources:
+        mem_mb=lambda w, attempt: attempt * TREE["mem_mb"],
+        runtime=lambda w, attempt: attempt * TREE["runtime_min"],
+    params:
+        seed=TREE["seed"],
+    shell:
+        """
+        (
+            wastral -B -u 2 -t {threads} --seed {params.seed} \
+                -i {input.loci} -o {output.search}
+            wastral -B -C -c {input.tree} -u 2 -t {threads} --seed {params.seed} \
+                -i {input.loci} -o {output.scored}
+        ) &>{log}
+        """
+
+
+rule branch_support:
+    """
+    UFBoot, gCF, sCF and wASTRAL support joined onto the rooted species tree
+    by bipartition; per-branch table; wASTRAL tree rooted the same way.
+    """
+    input:
+        tree=rules.root_tree.output.tree,
+        ufboot=rules.iqtree.output.tree,
+        gcf_stat=rules.concordance_factors.output.gcf_stat,
+        gcf_branch=rules.concordance_factors.output.gcf_branch,
+        scf_stat=rules.concordance_factors.output.scf_stat,
+        scf_branch=rules.concordance_factors.output.scf_branch,
+        scored=rules.astral.output.scored,
+        search=rules.astral.output.search,
+    output:
+        tree=f"{TREE_DIR}/species_tree_rooted_support.nwk",
+        table=f"{TREE_DIR}/branch_support.tsv",
+        astral=f"{TREE_DIR}/astral/wastral_species_tree_rooted.nwk",
+    log:
+        f"{LOGS}/branch_support/branch_support.log",
+    conda:
+        "../envs/tree.yaml"
+    params:
+        script=f"{workflow.basedir}/scripts/python/branch_support.py",
+    shell:
+        """
+        python3 {params.script} --tree {input.tree} --ufboot {input.ufboot} \
+            --gcf-branch {input.gcf_branch} --gcf-stat {input.gcf_stat} \
+            --scf-branch {input.scf_branch} --scf-stat {input.scf_stat} \
+            --astral-scored {input.scored} --astral-search {input.search} \
+            --out-tree {output.tree} --table {output.table} \
+            --astral-tree {output.astral} &>{log}
         """
 
 

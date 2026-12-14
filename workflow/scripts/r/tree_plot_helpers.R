@@ -2,9 +2,13 @@
 
 ROLE_COLOURS <- c(focal = "#B03A2E", cactus = "#1F618D", tree_only = "grey45")
 
-# Phylogram with coloured tip labels ("name  species  [roles]") and a scale bar.
+# Phylogram (or cladogram) with coloured tip labels ("name  species  [roles]").
+# Internal node labels (tree$node.label) are drawn at their nodes; red_if(label)
+# returns TRUE for labels to show in red; node_note explains them.
 draw_genome_tree <- function(tree, labels, roles, focal, cactus, main, sub,
-                             read_ogs = character(), support_name = NULL) {
+                             read_ogs = character(), node_note = NULL,
+                             red_if = function(x) rep(FALSE, length(x)),
+                             use_lengths = TRUE) {
   sup <- tree$node.label
   tips <- tree$tip.label
   cat_of <- ifelse(tips %in% focal, "focal",
@@ -13,38 +17,44 @@ draw_genome_tree <- function(tree, labels, roles, focal, cactus, main, sub,
   r <- roles[tips]
   lab <- ifelse(is.na(r) | r == "", lab, paste0(lab, "   [", r, "]"))
   tree$tip.label <- lab
-  op <- par(mar = c(5, 1, 4, 1))
+  op <- par(mar = c(7, 1, 4, 1))
   on.exit(par(op))
+  depth <- if (use_lengths) max(node.depth.edgelength(tree)) else max(node.depth(tree))
   plot.phylo(tree, tip.color = ROLE_COLOURS[cat_of], cex = 0.8, underscore = TRUE,
-             label.offset = 0.0005, no.margin = FALSE,
-             x.lim = c(0, max(node.depth.edgelength(tree)) * 2.6))
-  if (!is.null(sup) && any(nzchar(sup))) {
-    # branch support at each internal node (= the branch above it); first
-    # number of "a/b" labels decides the colour
-    v <- suppressWarnings(as.numeric(gsub("/.*", "", sup)))
+             use.edge.length = use_lengths, show.node.label = FALSE,
+             label.offset = if (use_lengths) 0.0005 else 0.2, no.margin = FALSE,
+             x.lim = c(0, depth * 2.6))
+  if (!is.null(sup) && any(nzchar(sup) & !is.na(sup))) {
     show <- nzchar(sup) & !is.na(sup)
     nodes <- Ntip(tree) + seq_along(sup)
-    nodelabels(sup[show], node = nodes[show], frame = "none", adj = c(1.15, -0.4),
-               cex = 0.65, col = ifelse(!is.na(v[show]) & v[show] < 95, "#C0392B", "grey20"))
-    if (!is.null(support_name)) {
-      mtext(paste0("Node labels: ", support_name, " (%) for the clade to the right of the label; red < 95"),
-            side = 1, line = 2, adj = 0, cex = 0.7)
-    }
+    nodelabels(sup[show], node = nodes[show], frame = "none", adj = c(1.08, -0.45),
+               cex = 0.62, col = ifelse(red_if(sup[show]), "#C0392B", "grey20"))
   }
-  add.scale.bar(cex = 0.7)
-  mtext("amino-acid substitutions / site", side = 1, line = 1, adj = 0, cex = 0.7)
+  line <- 1
+  if (use_lengths) {
+    add.scale.bar(cex = 0.7)
+    mtext("amino-acid substitutions / site", side = 1, line = line, adj = 0, cex = 0.7)
+    line <- line + 1
+  }
+  if (!is.null(node_note)) {
+    mtext(node_note, side = 1, line = line, adj = 0, cex = 0.7)
+    line <- line + 1
+  }
   title(main = main, cex.main = 1)
   mtext(sub, side = 3, line = 0.3, cex = 0.7)
   leg <- c(focal = "T. repens subgenome (focal)",
            cactus = "aligned by Cactus (used by an outgroup set)",
            tree_only = "species tree only")
-  present <- names(leg) %in% unique(cat_of)
-  legend("bottomright", legend = leg[present], text.col = ROLE_COLOURS[names(leg)][present],
-         bty = "n", cex = 0.8)
+  present <- names(leg)[names(leg) %in% unique(cat_of)]
+  # colour key in the bottom margin, right-aligned, so it never covers a tip
+  for (i in seq_along(present)) {
+    mtext(leg[[present[i]]], side = 1, line = i, adj = 1, cex = 0.7,
+          col = ROLE_COLOURS[[present[i]]])
+  }
   if (length(read_ogs)) {
     mtext(paste("Read-based outgroups (not in the tree):",
                 paste(names(read_ogs), read_ogs, sep = " = ", collapse = "; ")),
-          side = 1, line = 3, adj = 0, cex = 0.7)
+          side = 1, line = line, adj = 0, cex = 0.7)
   }
 }
 
