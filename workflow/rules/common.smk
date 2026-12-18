@@ -144,11 +144,36 @@ def outgroup_inputs(wildcards):
     return ins
 
 
-def panel_mosdepth_beds(wildcards):
-    """mosdepth BEDs of the panel samples; fails here if they were not found."""
+def panel_bam(wildcards):
+    """BAM and index of one panel sample; fails here if they were not found."""
     if PANEL_ERROR:
         raise ValueError(f"Panel inputs needed for callable sites: {PANEL_ERROR}")
-    return [MOSDEPTH_BEDS[s] for s in PANEL_SAMPLES]
+    bam = PANEL_BAMS[wildcards.sample]
+    return {"bam": bam, "bai": bam_index(bam)}
+
+
+def panel_samples_checked():
+    """Panel samples; fails here if the panel inputs were not found."""
+    if PANEL_ERROR:
+        raise ValueError(f"Panel inputs needed for callable sites: {PANEL_ERROR}")
+    return PANEL_SAMPLES
+
+
+def panel_depth_beds(wildcards):
+    """Per-sample depth BEDs (sample_depth) of every panel sample."""
+    if PANEL_ERROR:
+        raise ValueError(f"Panel inputs needed for callable sites: {PANEL_ERROR}")
+    return [rules.sample_depth.output.bed.format(sample=s) for s in PANEL_SAMPLES]
+
+
+def optional_panel_file(key):
+    """Input function for an optional per-chromosome panel file (null = none)."""
+
+    def f(wildcards):
+        pattern = config.get(key)
+        return [pattern.format(chrom=wildcards.chrom)] if pattern else []
+
+    return f
 
 
 def bam_index(bam):

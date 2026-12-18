@@ -1,0 +1,6 @@
+# sites.smk:sample_depth (per-sample read depth for the callable mask)
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - mosdepth=0.3.14

@@ -8,8 +8,10 @@ fixed tree into the T. repens subgenome references and the outgroups. The
 panel SNPs have a neutral-like derived frequency spectrum; the reference
 carries the derived allele at a rate equal to its frequency, so REF is often
 not ancestral. Writes:
-  reference FASTA, panel VCF + raw VCF per chromosome, mosdepth quantize BEDs
-  per sample, SAM files for a read-based outgroup (2 samples), a cactus-style
+  reference FASTA, panel VCF + normalized (unfiltered, GQ/DP/AD) VCF,
+  duplicate positions and site-depth table per chromosome, SAM files of the
+  panel samples (depth and MAPQ only, with low-depth, low-MAPQ and
+  collapsed-repeat blocks) and of a read-based outgroup (2 samples), a cactus-style
   MAF per chromosome (with minus-strand reference blocks, insertions,
   duplicated outgroup rows, duplicated-reference blocks, soft-masking and
   missing rows), truth.tsv, and for the species-tree stage 60 BUSCO-like
@@ -42,6 +44,7 @@ CODE = {a + b + c: aa for (a, b, c), aa in zip(
     [(x, y, z) for x in "TCAG" for y in "TCAG" for z in "TCAG"],
     "FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG")}
 SENSE = [c for c, aa in CODE.items() if aa != "*"]
+EXCLUDED = "SX"     # called by the panel, then excluded (in the normalized BCF only)
 GENOMES = ["TrepOcc", "TrepPall", "Tocc", "Tprat", "Tfrag", "Mtrun"]
 
 
@@ -151,7 +154,7 @@ def main():
     a = ap.parse_args()
     rng = np.random.default_rng(a.seed)
     o = a.outdir
-    for d in ["vcf", "raw", "mosdepth/projA", "mosdepth/projB", "reads"]:
+    for d in ["vcf", "normalized", "site_depth", "panel_bams/projA", "panel_bams/projB", "reads"]:
         os.makedirs(f"{o}/{d}", exist_ok=True)
     os.makedirs(f"{a.resultsdir}/cactus/maf", exist_ok=True)
     os.makedirs(f"{a.resultsdir}/species_tree", exist_ok=True)
@@ -171,7 +174,13 @@ def main():
             fh = open(f"{o}/reads/{sp}_{k}.sam", "w")
             fh.write(sam_hdr + f"@RG\tID:{sp}_{k}\tSM:{sp}_{k}\n")
             sams[(sp, k)] = fh
-    beds = {s: [] for s in samples}
+    prng = np.random.default_rng(a.seed + 100)   # panel reads, depth and FORMAT fields
+    pbams = {}
+    for smp in samples:
+        proj = "projA" if int(smp[1:]) % 2 else "projB"
+        fh = open(f"{o}/panel_bams/{proj}/{smp}.sam", "w")
+        fh.write(sam_hdr + f"@RG\tID:{smp}\tSM:{smp}\n")
+        pbams[smp] = fh
 
     genes = simulate_genes()
     gene_starts = [3000 + 3200 * k for k in range(len(genes))]
@@ -225,48 +234,97 @@ def main():
         for k in range(0, L, 80):
             ref_fa.write(s[k:k + 80] + "\n")
 
-        # panel VCF: genotypes from daf, ~3% missing; AC/AN deliberately absent
+        # panel reads (SEQ '*': only depth and MAPQ matter), per 1-kb block:
+        # normal (12x, MAPQ 60), low depth (2x), low MAPQ (12x, 80% of reads
+        # MAPQ 5, as at mismapped homeologs) and collapsed repeats (3x depth);
+        # each sample has its own coverage multiplier
+        nblk = L // 1000
+        btype = prng.choice(4, nblk, p=[0.8, 0.08, 0.06, 0.06])
+        bcov = np.array([12.0, 2.0, 12.0, 36.0])[btype]
+        dp30 = {}
+        for smp in samples + [EXCLUDED]:
+            mult = prng.uniform(0.7, 1.3)
+            nreads = prng.poisson(bcov * mult * 1000 / 100)
+            st = np.concatenate([b * 1000 + prng.integers(0, 1000, k) for b, k in enumerate(nreads)])
+            st = np.sort(st[st <= L - 100])
+            mq = np.where((btype[st // 1000] == 2) & (prng.random(len(st)) < 0.8), 5, 60)
+            if smp in samples:
+                pbams[smp].write("".join(
+                    f"{smp}_{chrom}_{k}\t0\t{chrom}\t{x + 1}\t{q}\t100M\t*\t0\t0\t*\t*\tRG:Z:{smp}\n"
+                    for k, (x, q) in enumerate(zip(st, mq))))
+            d = np.zeros(L + 1, np.int32)
+            ok = mq >= 30
+            np.add.at(d, st[ok], 1)
+            np.add.at(d, st[ok] + 100, -1)
+            dp30[smp] = np.cumsum(d[:L])
+
+        def fmt(gt, dp):
+            """GT:GQ:DP:AD with GQ rising ~3.5 per read (GQ 20 at ~7 reads)."""
+            if dp == 0:
+                return "./.:.:0:0,0"
+            n_alt = gt.count("1")
+            ao = 0 if n_alt == 0 else (dp if n_alt == 2 else int(prng.binomial(dp, 0.5)))
+            gq = int(np.clip(round(3.5 * dp - 5 + prng.normal(0, 2)), 0, 99))
+            return f"{gt}:{gq}:{dp}:{dp - ao},{ao}"
+
+        # panel VCF: genotypes from daf, ~3% missing; AC/AN deliberately absent.
+        # normalized "BCF" (all records, unfiltered, every called sample incl.
+        # one the panel later excluded): the SNPs plus filtered-out records
         hdr = (
             "##fileformat=VCFv4.2\n" + "".join(f"##contig=<ID={c},length={L}>\n" for c in chroms)
             + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
-            + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t" + "\t".join(samples) + "\n"
         )
-        raw = open(f"{o}/raw/{chrom}_raw.vcf", "w")
-        raw.write(hdr.split("#CHROM")[0] + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
+        hdr_norm = hdr + (
+            '##FORMAT=<ID=GQ,Number=1,Type=Float,Description="Genotype quality">\n'
+            '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Read depth">\n'
+            '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allele depths">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t"
+            + "\t".join(samples + [EXCLUDED]) + "\n"
+        )
+        hdr += "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t" + "\t".join(samples) + "\n"
+        norm = []
+        snp_dp = []
         with open(f"{o}/vcf/{chrom}_snps.vcf", "w") as fh:
             fh.write(hdr)
             for j, pos0 in enumerate(snp_pos):
                 r = B[refseq[pos0]]
                 alt_base = B[derived[j]] if refseq[pos0] == focal_anc[pos0] else B[focal_anc[pos0]]
                 p_alt = daf[j] if refseq[pos0] == focal_anc[pos0] else 1 - daf[j]
-                gts = []
+                gts, full = [], []
                 for _ in samples:
-                    if rng.random() < 0.03:
-                        gts.append("./.")
-                    else:
-                        g = rng.random(2) < p_alt
-                        gts.append(f"{int(g[0])}/{int(g[1])}")
+                    g = rng.random(2) < p_alt
+                    gt = f"{int(g[0])}/{int(g[1])}"
+                    full.append(gt)
+                    gts.append("./." if rng.random() < 0.03 else gt)
+                full.append("0/0")
                 fh.write(f"{chrom}\t{pos0 + 1}\t.\t{r}\t{alt_base}\t50\tPASS\t.\tGT\t" + "\t".join(gts) + "\n")
-                raw.write(f"{chrom}\t{pos0 + 1}\t.\t{r}\t{alt_base}\t50\t.\t.\n")
+                norm.append((pos0 + 1, f"{chrom}\t{pos0 + 1}\t.\t{r}\t{alt_base}\t50\t.\t.\tGT:GQ:DP:AD\t"
+                             + "\t".join(fmt(gt, int(dp30[smp][pos0]))
+                                         for gt, smp in zip(full, samples + [EXCLUDED])) + "\n"))
+                snp_dp.append(sum(int(dp30[smp][pos0]) for smp in samples))
                 truth.write(f"{chrom}\t{pos0 + 1}\t{B[focal_anc[pos0]]}\t{B[derived[j]]}\t{r}\t{daf[j]:.4f}\n")
-            # filtered-out variants: raw only (an indel and some SNPs)
+        # filtered-out variants: normalized BCF only (an indel and some SNPs)
         for pos0 in rng.choice(np.setdiff1d(np.arange(200, L - 200), snp_pos), 300, replace=False):
             r = B[refseq[pos0]]
             if rng.random() < 0.3:
-                raw.write(f"{chrom}\t{pos0 + 1}\t.\t{r}{B[refseq[pos0 + 1]]}{B[refseq[pos0 + 2]]}\t{r}\t5\t.\t.\n")
+                rec = f"{r}{B[refseq[pos0 + 1]]}{B[refseq[pos0 + 2]]}\t{r}"
             else:
-                raw.write(f"{chrom}\t{pos0 + 1}\t.\t{r}\t{B[(refseq[pos0] + 1) % 4]}\t5\t.\t.\n")
-        raw.close()
-
-        # mosdepth quantize BEDs: depth per 1 kb block per sample, low-depth regions
-        low = np.zeros(L // 1000, bool)
-        low[rng.choice(len(low), len(low) // 10, replace=False)] = True
-        labels = [(0, 1), (1, 5), (5, 10), (10, 20), (20, 50), (50, "inf")]
-        for smp in samples:
-            for blk in range(L // 1000):
-                d = rng.poisson(2 if low[blk] else 12)
-                lab = next(f"{lo}:{hi}" for lo, hi in labels if hi == "inf" or lo <= d < hi)
-                beds[smp].append((chrom, blk * 1000, (blk + 1) * 1000, lab))
+                rec = f"{r}\t{B[(refseq[pos0] + 1) % 4]}"
+            norm.append((pos0 + 1, f"{chrom}\t{pos0 + 1}\t.\t{rec}\t5\t.\t.\tGT:GQ:DP:AD\t"
+                         + "\t".join(fmt("0/0", int(dp30[smp][pos0])) for smp in samples + [EXCLUDED]) + "\n"))
+        with open(f"{o}/normalized/{chrom}_normalized.vcf", "w") as fh:
+            fh.write(hdr_norm + "".join(line for _, line in sorted(norm)))
+        # positions dropped upstream for duplicate records: in neither VCF
+        used = np.array(sorted(p for p, _ in norm)) - 1
+        dups = np.sort(prng.choice(np.setdiff1d(np.arange(300, L - 300), np.concatenate([used, used + 1, used + 2])),
+                                   20, replace=False))
+        with open(f"{o}/normalized/{chrom}_duplicate_positions.txt", "w") as fh:
+            fh.write("".join(f"{chrom}\t{x + 1}\n" for x in dups))
+        # the panel's site-depth table (median summed FORMAT/DP at SNPs)
+        med = float(np.median(snp_dp))
+        with open(f"{o}/site_depth/{chrom}_snps_site_depth.tsv", "w") as fh:
+            fh.write("chrom\tsite_type\tn_sites\tmedian\tmax_depth\n"
+                     f"{chrom}\tsnps\t{len(snp_dp)}\t{med:g}\t{int(2 * med)}\n")
 
         # read-based progenitor outgroup on its own subgenome: progenitor + het sites
         sp = "Tocc" if sg == "Occ" else "Tpall"
@@ -385,11 +443,8 @@ def main():
             fh.write("##gff-version 3\n" + "".join(gff[g]))
         with open(f"{a.resultsdir}/species_tree/compleasm/{g}/summary.txt", "w") as fh:
             fh.write(f"## lineage: embryophyta_odb12\nS:{len(markers[g])}\n")
-    for smp, rows in beds.items():
-        proj = "projA" if int(smp[1:]) % 2 else "projB"
-        with open(f"{o}/mosdepth/{proj}/{smp}.quantized.bed", "w") as fh:
-            for r in rows:
-                fh.write("\t".join(map(str, r)) + "\n")
+    for fh in pbams.values():
+        fh.close()
     with open(f"{o}/chromosomes.tsv", "w") as fh:
         fh.write("chrom\tname\tsubgenome\n")
         for c, sg in chroms.items():

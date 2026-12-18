@@ -8,17 +8,28 @@ subgenomes:
   Pall: TrepPall
 
 panel_snp_vcf: ../.test/data/vcf/{chrom}_snps.vcf.gz
-raw_vcf: ../.test/data/raw/{chrom}_raw.vcf.gz
-mosdepth_root:
-  - ../.test/data/mosdepth
-mosdepth_suffix: .quantized.bed.gz
-mosdepth_exclude_dirs: []
+panel_normalized_vcf: ../.test/data/normalized/{chrom}_normalized.bcf
+panel_duplicate_positions: ../.test/data/normalized/{chrom}_duplicate_positions.txt.gz
+panel_site_depth: ../.test/data/site_depth/{chrom}_snps_site_depth.tsv
+panel_bam_root:
+  - ../.test/data/panel_bams
+panel_bam_suffix: .bam
+panel_bam_exclude_dirs: []
 
 callable:
-  min_depth: 5
-  min_sample_frac: 0.9
-  max_total_depth: 1200
+  min_mapq: 30
+  min_gq: 20
+  min_depth: 7
+  max_missing: 0.20
+  max_depth_x_median: 2.0
+  depth_bins: [10, 15, 20, 30, 50]
+  snps_outside_mask: keep
   variant_pad: 1
+  calibration_thin: 2
+  window_bp: 20000
+  mosdepth_threads: 1
+  mosdepth_mem_mb: 1000
+  mosdepth_runtime_min: 10
   mem_mb: 2000
   runtime_min: 10
 
