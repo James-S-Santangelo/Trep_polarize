@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
 Sites given to est-sfs for one chromosome: the panel SNPs (all, or with
---snps-outside-mask drop only those inside the callable mask) plus the
-callable monomorphic positions.
+--snps-outside-mask drop only those inside the callable sites) plus every
+callable invariant position.
 
-Monomorphic = callable (callable_mask.py) AND reference base is A/C/G/T (any
-case) AND not inside the REF span (+/- --pad bp) of any raw, unfiltered
-variant record AND not a panel SNP. Excluding raw records means sites the
-panel filtered out are neither SNPs nor monomorphic.
+Callable sites come from clover_ref_panel's callable_sites.bed.gz (tabix
+indexed): positions that pass the panel's own filters by read depth with
+no variant record of any kind, plus the final SNPs inside that mask.
+Monomorphic = in the BED AND reference base A/C/G/T AND not a panel SNP.
 
 Panel SNP REF alleles are checked against the reference (any mismatch is an
 error: wrong FASTA or coordinates).
@@ -15,13 +15,11 @@ error: wrong FASTA or coordinates).
 Output .npz (sorted by position, 1-based):
   pos int64, ref uint8 code, alt uint8 code (0 = monomorphic),
   ac int32, an int32 (-1 for monomorphic: all copies carry REF)
---bed: the callable sites as merged BED intervals: every callable
-monomorphic position (before --mono-fraction subsampling) and the panel SNPs
-inside the callable mask, whatever --snps-outside-mask says (the
-denominator for diversity statistics and SFS counts).
 """
 
 import argparse
+import io
+import subprocess
 import sys
 
 import numpy as np
@@ -36,15 +34,12 @@ def main():
     ap.add_argument("--chrom", required=True)
     ap.add_argument("--length", type=int, required=True)
     ap.add_argument("--snps", required=True, help="TSV(.gz): pos ref alt ac an, no header")
-    ap.add_argument("--spans", required=True, help="BED(.gz) of raw variant REF spans")
-    ap.add_argument("--callable", required=True, help="npz from callable_mask.py")
-    ap.add_argument("--pad", type=int, default=0)
+    ap.add_argument("--callable-bed", required=True, help="callable_sites.bed.gz (tabix-indexed)")
     ap.add_argument("--snps-outside-mask", choices=["keep", "drop"], default="keep")
     ap.add_argument("--mono-fraction", type=float, default=1.0)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--out", required=True)
     ap.add_argument("--stats", required=True)
-    ap.add_argument("--bed", required=True)
     a = ap.parse_args()
 
     L = a.length
@@ -76,19 +71,19 @@ def main():
     if bad.any():
         sys.exit(f"ERROR: {bad.sum()} SNPs with invalid AC/AN")
 
-    excl = np.zeros(L + 1, dtype=np.int32)
-    spans = pd.read_csv(a.spans, sep="\t", header=None, usecols=[0, 1], names=["s", "e"])
-    if len(spans):
-        st = np.clip(spans["s"].to_numpy() - a.pad, 0, L)
-        en = np.clip(spans["e"].to_numpy() + a.pad, 0, L)
-        np.add.at(excl, st, 1)
-        np.add.at(excl, en, -1)
-    excluded = np.cumsum(excl[:L]) > 0
-
-    cz = np.load(a.callable)
-    if int(cz["length"]) != L:
-        sys.exit("ERROR: callable mask length differs from the chromosome length")
-    callable_ = np.unpackbits(cz["callable"], count=L).astype(bool)
+    raw = subprocess.run(
+        ["tabix", a.callable_bed, a.chrom], check=True, capture_output=True
+    ).stdout
+    bed = pd.read_csv(io.BytesIO(raw), sep="\t", header=None, usecols=[1, 2],
+                      names=["s", "e"]) if raw else pd.DataFrame({"s": [], "e": []})
+    if bed.empty:
+        sys.exit(f"ERROR: no callable sites for {a.chrom} in {a.callable_bed}")
+    if (bed["e"] > L).any():
+        sys.exit(f"ERROR: callable-sites BED runs past the end of {a.chrom}")
+    cov = np.zeros(L + 1, dtype=np.int32)
+    np.add.at(cov, bed["s"].to_numpy(), 1)
+    np.add.at(cov, bed["e"].to_numpy(), -1)
+    callable_ = np.cumsum(cov[:L]) > 0
 
     is_snp = np.zeros(L, dtype=bool)
     is_snp[s_pos - 1] = True
@@ -97,17 +92,9 @@ def main():
     if a.snps_outside_mask == "drop":
         s_pos, s_ref, s_alt = s_pos[snp_callable], s_ref[snp_callable], s_alt[snp_callable]
         s_ac, s_an = s_ac[snp_callable], s_an[snp_callable]
-    mono = callable_ & (seq > 0) & ~excluded & ~is_snp
+    mono = callable_ & (seq > 0) & ~is_snp
     m_pos = np.flatnonzero(mono) + 1
     n_mono_all = len(m_pos)
-
-    # callable sites (all monomorphic + SNPs inside the mask) as merged BED intervals
-    site = mono | (is_snp & callable_)
-    edges = np.diff(np.concatenate([[0], site.view(np.int8), [0]]))
-    starts, ends = np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)
-    pd.DataFrame({"chrom": a.chrom, "start": starts, "end": ends}).to_csv(
-        a.bed, sep="\t", header=False, index=False
-    )
 
     if a.mono_fraction < 1:
         rng = np.random.default_rng(a.seed)
@@ -127,9 +114,9 @@ def main():
     pd.DataFrame(
         [{
             "chrom": a.chrom, "length": L, "ref_acgt": int((seq > 0).sum()),
-            "callable": int(callable_.sum()), "in_raw_variant_spans": int(excluded.sum()),
+            "callable_sites": int(callable_.sum()),
             "panel_snps": n_snps_all, "panel_snps_not_callable": int((~snp_callable).sum()),
-            "snps_kept": len(s_pos), "callable_sites": int(site.sum()),
+            "snps_kept": len(s_pos),
             "monomorphic_callable": n_mono_all, "monomorphic_kept": len(m_pos),
             "mono_per_snp": len(m_pos) / max(len(s_pos), 1),
         }]

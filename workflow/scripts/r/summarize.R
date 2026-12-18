@@ -106,7 +106,6 @@ long_stats <- function(files, what) {
 }
 inputs <- bind_rows(
   long_stats(unlist(snakemake@input[["sites"]]), "sites"),
-  long_stats(unlist(snakemake@input[["callable"]]), "callable"),
   long_stats(unlist(snakemake@input[["maf"]]), "cactus_maf"),
   long_stats(unlist(snakemake@input[["reads"]]), "read_outgroup"),
   long_stats(unlist(snakemake@input[["input_stats"]]), "est_sfs_input")

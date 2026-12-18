@@ -131,8 +131,6 @@ GENOMES_DIR = f"{RESULTS}/genomes"
 TREE_DIR = f"{RESULTS}/species_tree"
 CACTUS_DIR = f"{RESULTS}/cactus"
 SITES_DIR = f"{RESULTS}/sites"
-DEPTH_DIR = f"{RESULTS}/panel_depth"
-CALLABLE_DIR = f"{RESULTS}/callable"
 OUTGROUP_DIR = f"{RESULTS}/outgroup_bases"
 EST_DIR = f"{RESULTS}/est_sfs"
 ANC_DIR = f"{RESULTS}/ancestral_alleles"
@@ -155,40 +153,13 @@ GENOME_ROLES = outgroup_roles(OUTGROUP_SETS)
 CHROM_NAME = dict(zip(chrom_table["chrom"], chrom_table["name"]))
 OSETS = list(OUTGROUP_SETS)
 
-# Panel samples (from the first chromosome's VCF header) and their BAMs,
-# found once here. If they are not available yet, the error is kept and
-# raised only by the jobs that need them (sample_depth), so the species tree
-# can run before the panel is finished.
-CALL = config["callable"]
-PANEL_SAMPLES, PANEL_BAMS, PANEL_ERROR = [], {}, None
-try:
-    PANEL_SAMPLES = vcf_samples(config["panel_snp_vcf"].format(chrom=CHROMOSOMES[0]))
-    PANEL_BAMS = find_files(
-        config["panel_bam_root"],
-        config["panel_bam_suffix"],
-        PANEL_SAMPLES,
-        config.get("panel_bam_exclude_dirs", []),
-    )
-except ValueError as e:
-    PANEL_ERROR = str(e)
-    print(f"WARNING: panel inputs not usable yet: {e}", file=sys.stderr)
-if not 0 <= CALL["max_missing"] < 1:
-    raise ValueError("callable.max_missing must be in [0, 1)")
-if CALL["snps_outside_mask"] not in ("keep", "drop"):
-    raise ValueError("callable.snps_outside_mask must be keep or drop")
-# mosdepth --quantize bins: 0, 1, the per-sample depth threshold and the
-# extra boundaries used to estimate summed depth (for the upper depth bound).
-QUANTIZE = (
-    ":".join(
-        str(b) for b in sorted({0, 1, int(CALL["min_depth"])} | set(CALL["depth_bins"]))
-    )
-    + ":"
-)
+SITES = config["sites"]
+if SITES["snps_outside_mask"] not in ("keep", "drop"):
+    raise ValueError("sites.snps_outside_mask must be keep or drop")
 
 print(
     f"Chromosomes: {len(CHROMOSOMES)} ({', '.join(f'{k}: {len(v)}' for k, v in CHROMS_OF.items())}); "
     f"est-sfs chunks: {sum(len(v) for v in CHUNKS.values())}; "
-    f"panel samples: {len(PANEL_SAMPLES) if not PANEL_ERROR else 'unavailable'}; "
     f"tree genomes: {len(TREE_GENOMES)}; "
     f"Cactus genomes: {CACTUS_GENOMES}; "
     f"outgroup sets: {OSETS}",
@@ -203,7 +174,6 @@ wildcard_constraints:
     read_og="|".join(re.escape(g) for g in READ_OUTGROUPS) or "NO_READ_OUTGROUPS",
     oset="|".join(re.escape(o) for o in OSETS),
     chunk=r"\d+",
-    sample="|".join(re.escape(s) for s in PANEL_SAMPLES) or "NO_PANEL_SAMPLES",
     dtype="aa|nt",
     lengths="aa|4fold",
 
@@ -237,8 +207,6 @@ rule all:
         f"{SUMMARY_DIR}/cactus_qc.pdf",
         f"{SUMMARY_DIR}/polarization_summary.pdf",
         f"{SUMMARY_DIR}/polarization_summary.tsv",
-        f"{CALLABLE_DIR}/callable_sites.bed.gz",
-        f"{SUMMARY_DIR}/callable_qc.pdf",
 
 
 include: "rules/genomes.smk"

@@ -11,11 +11,8 @@ rm -rf data results logs
 python3 simulate.py --outdir data --resultsdir results
 samtools faidx data/reference.fa
 for f in data/vcf/*.vcf; do bgzip -f "$f"; tabix -p vcf "$f.gz"; done
-for f in data/normalized/*_normalized.vcf; do
-    bcftools view -Ob -o "${f%.vcf}.bcf" --write-index=csi "$f" && rm "$f"
-done
-for f in data/normalized/*_duplicate_positions.txt; do bgzip -f "$f"; done
-for sam in data/reads/*.sam data/panel_bams/*/*.sam; do
+bgzip -f data/callable/callable_sites.bed && tabix -p bed data/callable/callable_sites.bed.gz
+for sam in data/reads/*.sam; do
     samtools sort -o "${sam%.sam}.bam" "$sam"
     samtools index "${sam%.sam}.bam"
     rm "$sam"

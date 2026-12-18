@@ -101,7 +101,6 @@ rule summarize:
             for k in CHUNKS[c]
         ],
         sites=expand(rules.build_sites.output.stats, chrom=CHROMOSOMES),
-        callable=expand(rules.callable_mask.output.stats, chrom=CHROMOSOMES),
         maf=expand(rules.maf_outgroup_bases.output.stats, chrom=CHROMOSOMES),
         reads=[
             f"{OUTGROUP_DIR}/{og}/{c}_stats.tsv"
@@ -129,63 +128,3 @@ rule summarize:
         n_copies=EST["n_copies"],
     script:
         "../scripts/r/summarize.R"
-
-
-rule plot_callable_qc:
-    """
-    Callable-site QC: GQ against depth (to choose callable.min_depth), the
-    depth-based missingness against the panel's own at panel SNPs, callable
-    fractions per chromosome and along the genome.
-    """
-    input:
-        calib=expand(rules.panel_gq_sites.output.calib, chrom=CHROMOSOMES),
-        stats=expand(rules.callable_mask.output.stats, chrom=CHROMOSOMES),
-        windows=expand(rules.callable_mask.output.windows, chrom=CHROMOSOMES),
-        snp_check=expand(rules.callable_mask.output.snp_check, chrom=CHROMOSOMES),
-        sites=expand(rules.build_sites.output.stats, chrom=CHROMOSOMES),
-    output:
-        pdf=f"{SUMMARY_DIR}/callable_qc.pdf",
-        tsv=f"{SUMMARY_DIR}/callable_qc.tsv",
-        calib=f"{SUMMARY_DIR}/callable_gq_by_depth.tsv",
-    log:
-        f"{LOGS}/plot_callable_qc/plot_callable_qc.log",
-    conda:
-        "../envs/summary.yaml"
-    resources:
-        mem_mb=lambda w, attempt: attempt * 8000,
-    params:
-        min_depth=CALL["min_depth"],
-        min_gq=CALL["min_gq"],
-        max_missing=CALL["max_missing"],
-        min_mapq=CALL["min_mapq"],
-        x_median=CALL.get("max_depth_x_median"),
-        subgenome=SUBGENOME,
-        chrom_name=CHROM_NAME,
-    script:
-        "../scripts/r/plot_callable_qc.R"
-
-
-rule gq_calibration:
-    """
-    Page 1 of callable_qc.pdf on its own (GQ against depth), to choose
-    callable.min_depth before the per-sample depth jobs run.
-    """
-    input:
-        calib=expand(rules.panel_gq_sites.output.calib, chrom=CHROMOSOMES),
-    output:
-        pdf=f"{SUMMARY_DIR}/callable_gq_calibration.pdf",
-        calib=f"{SUMMARY_DIR}/callable_gq_calibration.tsv",
-    log:
-        f"{LOGS}/plot_callable_qc/gq_calibration.log",
-    conda:
-        "../envs/summary.yaml"
-    params:
-        min_depth=CALL["min_depth"],
-        min_gq=CALL["min_gq"],
-        max_missing=CALL["max_missing"],
-        min_mapq=CALL["min_mapq"],
-        x_median=CALL.get("max_depth_x_median"),
-        subgenome=SUBGENOME,
-        chrom_name=CHROM_NAME,
-    script:
-        "../scripts/r/plot_callable_qc.R"

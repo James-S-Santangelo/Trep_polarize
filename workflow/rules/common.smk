@@ -1,7 +1,6 @@
 # Helper functions only (no rules). Anything that touches the filesystem runs
 # once at parse time, from the Snakefile.
 
-import gzip
 import math
 import os
 import re
@@ -40,66 +39,6 @@ def read_fai(path):
 def chunk_ids(length, chunk_size):
     """1-based chunk numbers for a chromosome split into equal-size chunks."""
     return [str(i) for i in range(1, math.ceil(length / chunk_size) + 1)]
-
-
-def vcf_samples(path):
-    """
-    Sample names from the #CHROM line of a (b)gzipped VCF, read with the
-    standard library so the sample list is known at DAG construction.
-    """
-    if not os.path.exists(path):
-        raise ValueError(f"Panel VCF not found: {path}")
-    with gzip.open(path, "rt") as fh:
-        for line in fh:
-            if line.startswith("#CHROM"):
-                return line.rstrip("\n").split("\t")[9:]
-            if not line.startswith("#"):
-                break
-    raise ValueError(f"No #CHROM header line in {path}")
-
-
-def find_files(roots, suffix, names, exclude_dirs=()):
-    """
-    One walk over `roots`, matching files named exactly {name}{suffix} for the
-    requested names. Raises (naming the samples) when a name has zero or
-    several matches, so problems surface at DAG construction, not mid-run.
-    """
-    if isinstance(roots, str):
-        roots = [roots]
-    wanted = set(names)
-    hits = {n: [] for n in wanted}
-    exclude = set(exclude_dirs)
-    seen = set()
-    stack = list(roots)
-    while stack:
-        d = stack.pop()
-        real = os.path.realpath(d)
-        if real in seen:
-            continue
-        seen.add(real)
-        try:
-            with os.scandir(d) as it:
-                for e in it:
-                    if e.is_dir(follow_symlinks=True):
-                        if e.name not in exclude:
-                            stack.append(e.path)
-                    elif e.name.endswith(suffix):
-                        n = e.name[: -len(suffix)]
-                        if n in wanted:
-                            hits[n].append(e.path)
-        except (PermissionError, FileNotFoundError):
-            continue
-    missing = sorted(n for n, p in hits.items() if not p)
-    multi = {n: p for n, p in hits.items() if len(p) > 1}
-    if missing:
-        raise ValueError(
-            f"No '*{suffix}' file under {roots} for {len(missing)} sample(s): "
-            f"{missing[:20]}{' ...' if len(missing) > 20 else ''}"
-        )
-    if multi:
-        ex = dict(list(multi.items())[:5])
-        raise ValueError(f"Several '*{suffix}' files for {len(multi)} sample(s): {ex}")
-    return {n: p[0] for n, p in hits.items()}
 
 
 def chunk_seed(base_seed, chrom, chunk):
@@ -142,38 +81,6 @@ def outgroup_inputs(wildcards):
                 read_og=og, chrom=wildcards.chrom
             )
     return ins
-
-
-def panel_bam(wildcards):
-    """BAM and index of one panel sample; fails here if they were not found."""
-    if PANEL_ERROR:
-        raise ValueError(f"Panel inputs needed for callable sites: {PANEL_ERROR}")
-    bam = PANEL_BAMS[wildcards.sample]
-    return {"bam": bam, "bai": bam_index(bam)}
-
-
-def panel_samples_checked():
-    """Panel samples; fails here if the panel inputs were not found."""
-    if PANEL_ERROR:
-        raise ValueError(f"Panel inputs needed for callable sites: {PANEL_ERROR}")
-    return PANEL_SAMPLES
-
-
-def panel_depth_beds(wildcards):
-    """Per-sample depth BEDs (sample_depth) of every panel sample."""
-    if PANEL_ERROR:
-        raise ValueError(f"Panel inputs needed for callable sites: {PANEL_ERROR}")
-    return [rules.sample_depth.output.bed.format(sample=s) for s in PANEL_SAMPLES]
-
-
-def optional_panel_file(key):
-    """Input function for an optional per-chromosome panel file (null = none)."""
-
-    def f(wildcards):
-        pattern = config.get(key)
-        return [pattern.format(chrom=wildcards.chrom)] if pattern else []
-
-    return f
 
 
 def bam_index(bam):

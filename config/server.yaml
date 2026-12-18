@@ -28,62 +28,18 @@ subgenomes:
 # INFO/AC and INFO/AN (or GT, from which they are recomputed). EDIT
 panel_snp_vcf: /research/projects/trifolium/clover_ref_panel/results/vcfs/final/snps/{chrom}_snps_final.vcf.gz
 
-# Every variant record freebayes called, decomposed and normalized but before
-# any filter (clover_ref_panel decompose_normalize; the raw concatenated VCF
-# is a temp file there). Every base inside a record's REF span is excluded
-# from the monomorphic sites, so sites the panel filtered out are not counted
-# as monomorphic. EDIT
-panel_normalized_vcf: /research/projects/trifolium/clover_ref_panel/results/vcfs/{chrom}/{chrom}_normalized.bcf
-# Positions decompose_normalize dropped for carrying duplicate records (absent
-# from the BCF above, so excluded separately). null if not kept. EDIT
-panel_duplicate_positions: /research/projects/trifolium/clover_ref_panel/results/vcfs/{chrom}/{chrom}_duplicate_positions.txt.gz
-# The panel's site-depth table (median and max summed FORMAT/DP per
-# chromosome); QC comparison only. null to skip. EDIT
-panel_site_depth: /research/projects/trifolium/clover_ref_panel/results/qc/site_depth/{chrom}_snps_site_depth.tsv
+# Callable sites from clover_ref_panel (rules/callable.smk there; its QC is in
+# qc/callable/): positions passing the panel's own filters by read depth with no
+# variant record of any kind, plus the final SNPs inside that mask. Every
+# callable position that is not a panel SNP becomes an est-sfs monomorphic site.
+# Needs its .tbi. EDIT
+callable_sites_bed: /research/projects/trifolium/clover_ref_panel/results/callable/callable_sites.bed.gz
 
-# BAMs of the panel samples (the ones freebayes called), found once at DAG
-# construction as {sample}{panel_bam_suffix} below panel_bam_root (a path or
-# list). Every sample in the panel VCF needs one, with its index. EDIT
-panel_bam_root:
-  - /research/projects/trifolium/align_trifolium_reads/results
-panel_bam_suffix: .markdup.bam
-panel_bam_exclude_dirs: [tmp, logs, qc, .snakemake, fastp, fastqc, progenitors]
-
-# ──────────────────────────────────────────────────────────────────────────────
-# Callable sites (monomorphic sites for est-sfs; BED for diversity statistics)
-# ──────────────────────────────────────────────────────────────────────────────
-# The same filters as the panel's filtered VCFs (clover_ref_panel config):
-# per-sample depth counts reads with MAPQ >= min_mapq (freebayes
-# min_mapping_quality); a sample counts as called at a site when that depth
-# is >= min_depth, standing in for the panel's GQ >= min_gq genotype mask;
-# a site is callable when at most max_missing of samples are not called
-# (filters.max_site_missingness) and its summed depth is at most
-# max_depth_x_median x the median at panel SNPs (filters.max_depth_x_median).
-# Choose min_depth from summary/callable_gq_calibration.pdf first (cheap: it
-# reads only the panel BCFs), from workflow/:
-#   ./run_snakemake.sh gq_calibration
-# Changing min_mapq, min_depth or depth_bins reruns sample_depth for every
-# sample (see README "What reruns").
-callable:
-  min_mapq: 30                  # = freebayes.min_mapping_quality
-  min_gq: 20                    # = filters.min_gq (calibration only)
-  min_depth: 5                  # check against callable_qc.pdf page 1
-  max_missing: 0.20             # = filters.max_site_missingness
-  max_depth_x_median: 2.0       # = filters.max_depth_x_median; null = no upper bound
-  # Extra mosdepth --quantize boundaries (besides 0, 1, min_depth), used to
-  # estimate summed depth from bin midpoints. More bins = larger BEDs.
-  depth_bins: [10, 15, 20, 30, 50, 100, 200]
-  # Panel SNPs outside the callable mask: keep (polarized as usual) or drop
-  # from est-sfs. The callable-sites BED never includes them.
+sites:
+  # Panel SNPs outside the callable sites: keep (polarized as usual) or drop
+  # from est-sfs, so its SNPs and monomorphic sites come from the same mask.
   snps_outside_mask: keep
-  # Exclude this many bases either side of every raw variant record too.
-  variant_pad: 0
-  calibration_thin: 20          # panel_gq_sites: every n-th raw SNP
-  window_bp: 1000000            # QC windows along the chromosomes
-  mosdepth_threads: 4
-  mosdepth_mem_mb: 4000
-  mosdepth_runtime_min: 120
-  mem_mb: 16000                 # callable_mask/build_sites, per attempt; ~20 bytes x chromosome length + overhead
+  mem_mb: 16000                 # build_sites, per attempt; ~12 bytes x chromosome length + overhead
   runtime_min: 120              # per attempt
 
 # ──────────────────────────────────────────────────────────────────────────────

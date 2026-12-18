@@ -3,13 +3,12 @@
 Snakemake pipeline that infers the ancestral allele of every SNP in the white
 clover (*Trifolium repens*) reference panel, as a probability, using outgroup
 genomes and [est-sfs](https://sourceforge.net/projects/est-usfs/). Inputs are
-the final SNP VCFs, the normalized pre-filter BCFs and the QC tables of
+the final SNP VCFs and the callable-sites mask
+(`callable/callable_sites.bed.gz`) of
 [clover_ref_panel](https://github.com/James-S-Santangelo/clover_ref_panel), the
-panel and progenitor BAMs of
+progenitor BAMs of
 [align_trifolium_reads](https://github.com/James-S-Santangelo/align_trifolium_reads),
-and outgroup assemblies. It also writes the panel's callable-sites mask
-(`callable/callable_sites.bed.gz`), the denominator for SFS and diversity
-statistics. Every outgroup set in the config is run separately,
+and outgroup assemblies. Every outgroup set in the config is run separately,
 so the sets can be compared.
 
 ### Strategy
@@ -120,23 +119,15 @@ so the sets can be compared.
      and flagged.
 5. **Sites given to est-sfs:**
    - **SNPs:** every panel SNP, with AC/AN recomputed from the genotypes.
-   - **Monomorphic sites:** every *callable* non-variant position. The
-     panel VCFs have no invariant sites, so "callable" reproduces the
-     panel's filters from the reads (`rules/sites.smk`):
-
-     | Panel filter (clover_ref_panel) | Callable-site equivalent |
-     |---|---|
-     | freebayes `--min-mapping-quality 30` | per-sample depth (mosdepth, `--fast-mode`) counts only reads with MAPQ ≥ `callable.min_mapq` |
-     | genotype masked when GQ < 20 | a sample is "called" when that depth is ≥ `callable.min_depth`, chosen from the GQ-vs-depth calibration |
-     | site missingness ≤ 20% | ≥ (1 − `callable.max_missing`) of panel samples called |
-     | site depth ≤ 2 × chromosome median | summed depth ≤ `max_depth_x_median` × its median at panel SNPs (estimated from bin midpoints; the relative bound cancels most of the binning bias) |
-     | any record that failed a filter | every base in the REF span of a record of the normalized, unfiltered BCF, plus the positions the panel dropped as duplicate records, is excluded |
-
-     The mask's own missingness is checked against the panel's (GQ ≥ 20 at
-     every `calibration_thin`-th raw SNP) in `summary/callable_qc.pdf`.
-     Panel SNPs outside the mask are kept for est-sfs by default
-     (`callable.snps_outside_mask`); the callable-sites BED never includes
-     them, so SFS and diversity counts should be restricted to it.
+   - **Monomorphic sites:** every position of clover_ref_panel's
+     callable-sites BED that is not a panel SNP and has an A/C/G/T
+     reference base. That mask (built and QC'd in clover_ref_panel,
+     `rules/callable.smk`) reapplies the panel's own filters to read depth
+     (MAPQ ≥ 30, a GQ-equivalent per-sample depth, ≤ 20% site missingness,
+     ≤ 2× median summed depth) and leaves out every position with a variant
+     record of any kind, so sites the panel filtered out are never counted
+     as monomorphic. The same BED is the denominator for SFS and diversity
+     statistics downstream.
 
    est-sfs fits outgroup branch rates to whatever sites it gets. Giving it
    SNPs only (as the old version did) inflates the apparent divergence.
@@ -215,11 +206,7 @@ so the sets can be compared.
 | `summary/cactus_qc.{pdf,tsv}` | Alignment QC: guide tree; per-genome coverage of each subgenome; raw divergence from T. repens vs species-tree distance (should rise together); coverage and divergence along every chromosome (`hal2maf.qc_window_bp` windows); reference check |
 | `cactus/guide_tree_pruned.nwk`, `cactus/seqfile.txt` | Tree pruned to the Cactus genomes; Cactus seqFile |
 | `cactus/alignment.hal`, `cactus/maf/{chrom}.maf.gz` | Whole-genome alignment and per-chromosome MAFs |
-| `callable/callable_sites.bed.gz` | Callable sites, genome-wide: callable monomorphic positions plus the panel SNPs inside the mask. Use as the denominator for SFS and diversity statistics (π, θ_W), and restrict SNP counts to it |
-| `summary/callable_qc.{pdf,tsv}`, `callable_gq_by_depth.tsv` | Callable-site QC: GQ against depth (choice of `min_depth`), mask vs panel missingness at panel SNPs, callable fraction per chromosome and along the genome, summed-depth median vs the panel's |
-| `summary/callable_gq_calibration.{pdf,tsv}` | The GQ-against-depth page on its own (`./run_snakemake.sh gq_calibration`) |
-| `panel_depth/{sample}.quantized.bed.gz` | Per-sample MAPQ-filtered depth (mosdepth bins); kept so mask settings other than `min_mapq`/`min_depth`/`depth_bins` rerun without them |
-| `sites/{chrom}/sites_stats.tsv`, `callable_stats.tsv` | SNPs, callable and monomorphic counts per chromosome |
+| `sites/{chrom}/sites_stats.tsv` | SNPs (and how many fall outside the callable sites), callable and monomorphic counts per chromosome |
 | `outgroup_bases/{genome or read outgroup}/…_stats.tsv` | Alignment coverage, duplicates, reference check; read-call rates |
 
 To add the annotation to a genotype VCF of the same sites:
@@ -253,26 +240,22 @@ rsync -a compleasm_odb12/ server:/research/references/busco/compleasm_odb12/
 
 This also fetches the `eukaryota` lineage and the placement files, which
 `compleasm run` otherwise downloads itself. With `busco_library: null` the
-pipeline downloads into `species_tree/busco_lineages/` instead. The panel VCFs and BAMs and the progenitor BAMs are checked only
+pipeline downloads into `species_tree/busco_lineages/` instead. The panel VCFs, the callable-sites BED and progenitor BAMs are checked only
 by the jobs that use them, so the tree can be built before they exist; a
 full run without them stops with a message naming what is missing.
 
 Before the first full run:
 - Edit the `EDIT` paths in `config/server.yaml`. These include the assembly
-  root in `assembly_fasta`, the progenitor BAMs, the panel VCF/BCF/QC
-  patterns and the panel BAM root. Check that the `callable` values match
-  the panel's config (`freebayes.min_mapping_quality`, `filters.min_gq`,
-  `max_site_missingness`, `max_depth_x_median`).
-- Choose `callable.min_depth`: run `./run_snakemake.sh gq_calibration`
-  (reads only the panel BCFs) and look at
-  `summary/callable_gq_calibration.pdf`. Pick the depth at which genotypes
-  reach GQ ≥ 20 (see "Known limits" for which curve). The per-sample depth
-  jobs (one mosdepth run per panel sample, ~574) only start after that.
+  root in `assembly_fasta`, the progenitor BAMs, the panel VCF pattern and
+  `callable_sites_bed`.
+- Build the callable-sites mask in clover_ref_panel first
+  (`callable.enabled: true` there; see its README).
 - Align the progenitor reads with align_trifolium_reads to UTM_Trep_v1.0
   first.
 - `resources/trifolium_assemblies.tsv` is a copy of the index_Trep_refs table
   (Dec 2026); replace it when that pipeline re-queries NCBI.
-- The reference needs its `.fai`, and the panel BAMs their `.bai`.
+- The reference needs its `.fai`, and the callable-sites BED its `.tbi`
+  (written by clover_ref_panel).
 - Apptainer/Singularity must be on PATH for Cactus. Set
   `apptainer-args: --bind ...` in `workflow/profiles/local/profile.yaml` to
   cover the genome and results paths. Never bind all of `/home`: the Cactus
@@ -299,10 +282,7 @@ config change also needs `--forcerun`:
 | `p_cutoff` | `call_ancestral` |
 | `est_sfs` (`n_copies`, `model`, `nrandom`, `seed`) | `est_sfs_input` |
 | `est_sfs.chunk_size` | `est_sfs_input` (chunk files are renumbered; delete `est_sfs/` first) |
-| `callable.min_mapq`, `min_depth`, `depth_bins` | `sample_depth` (every panel sample) |
-| `callable.max_missing`, `max_depth_x_median` | `callable_mask` |
-| `callable.variant_pad`, `snps_outside_mask`, `est_sfs.mono_fraction` | `build_sites` |
-| `callable.min_gq`, `calibration_thin` | `panel_gq_sites` |
+| a new callable-sites BED, `sites.snps_outside_mask`, `est_sfs.mono_fraction` | `build_sites` (a newer BED is noticed by mtime; `--forcerun` only for the config values) |
 | `read_calls` | `read_outgroup_bases` |
 | an outgroup set's members or order | delete `est_sfs/{oset}` and `ancestral_alleles/{oset}` |
 | an assembly added | nothing: its compleasm output is newer, so the SCO set and everything after it reruns (including Cactus, through the guide tree) |
@@ -352,22 +332,12 @@ config change also needs `--forcerun`:
   masked in that locus, so codon gene trees can lack a taxon (gCF and
   wASTRAL handle this). 4-fold sites need a 4-fold codon in every unmasked
   genome, so the distant Medicago root lowers their number.
-- **Callable sites** are judged on read depth, not GQ, because freebayes
-  wrote no invariant records. Which depth stands in for GQ ≥ 20 is a
-  choice: freebayes' GQ uses population priors, so at a truly invariant
-  site a hom-REF call reaches GQ 20 with fewer reads than at a SNP. The
-  calibration therefore uses raw SNPs, the depth a *variant* there would
-  have needed to pass the panel's missingness filter, which is what makes
-  the monomorphic and SNP sites comparable. Because the prior depends on
-  allele frequency, common variants are expected to need a few more reads
-  than rare ones; the calibration pools all SNPs.
-- Depth from mosdepth ignores base quality (freebayes used BQ ≥ 20) and
-  counts reads with deletions at a site; both are small with modern
-  Illumina data, and the missingness check against the panel's own GQ
-  calls shows the net effect.
-- Summed depth comes from per-sample bins, so the upper bound is
-  approximate at its edge; the test data agree with exact per-base depth
-  at 99.9% of positions.
+- **Callable sites** come from clover_ref_panel; its README and
+  `qc/callable/callable_qc.pdf` describe how well the depth-based mask
+  reproduces the panel's GQ-based filters. Panel SNPs outside the mask are
+  kept for est-sfs by default (`sites.snps_outside_mask`, ~10% in the test
+  data), because they passed the panel's own filters; restrict SFS counts
+  to the BED.
 - **Reference bias:** progenitor reads are mapped to the T. repens
   reference, so divergent regions lose coverage and become missing.
 - **SNPs lost to subsampling** (rare variants) are polarized from the node
@@ -402,28 +372,19 @@ snakemake --configfile ../.test/config_test.yaml --workflow-profile profiles/loc
   --allowed-rules all subgenome_fasta sco_fastas align_scos busco_cds codon_alignments \
     iqtree_aa iqtree_nt fourfold_lengths root_tree locus_trees concordance_factors astral \
     branch_support check_outgroup_order plot_species_tree \
-    write_seqfile plot_cactus_qc panel_samples_file sample_depth panel_snps raw_variant_spans \
-    panel_gq_sites callable_mask build_sites callable_sites_bed plot_callable_qc \
+    write_seqfile plot_cactus_qc panel_snps build_sites \
     maf_outgroup_bases read_outgroup_bases est_sfs_input run_est_sfs call_ancestral \
     concat_ancestral_calls ancestral_vcf summarize
 ```
 
-Results (Dec 2026, all 109 jobs):
+Results (Dec 2026, all 70 jobs; the simulated callable-sites BED stands in
+for clover_ref_panel's):
 
 | Outgroup set | Resolved SNPs | Correct among resolved | REF happened to be ancestral |
 |---|---|---|---|
-| `distant` | 84–88% | 98–99% | 78–81% |
-| `progenitor_reads` | 96% | 99.6% | 78–81% |
+| `distant` | 87% | 98% | 78% |
+| `progenitor_reads` | 96% | 99.4–99.6% | 78% |
 
-- Callable sites: the test BAMs have normal, low-depth, low-MAPQ
-  (mismapped-homeolog-like) and 3×-depth blocks. The mask kept 78–80% of
-  each chromosome. Its missingness part matched `samtools depth -Q 30` on
-  all 30 BAMs at every position, and with the summed-depth bound it agreed
-  at 99.94% (115 bp at the bound's edge). At the panel's raw SNPs, its
-  pass/fail at 20% missingness matched the simulated GQ ≥ 20 calls at
-  97.6–99.4%. The BED held no duplicate position, no base of a filtered-out
-  record (except panel SNPs inside a filtered indel's span) and no SNP
-  outside the mask.
 - 59 loci were single-copy everywhere and all 59 became codon loci: the
   frameshifted Tprat copy was masked, and the CDS of the 17 simulated
   miniprot cases (11 Mtrun, 6 TrepOcc, both strands) were extended by their
@@ -440,7 +401,7 @@ Results (Dec 2026, all 109 jobs):
 - The alignment matched the reference at every aligned base.
 - A MAF shifted by one base fails with 58% mismatches.
 - A wrong outgroup order stops the run.
-- No monomorphic site fell inside a raw variant span or a duplicate position.
+- Every monomorphic site was inside the callable-sites BED, and none was a panel SNP.
 
 `snakefmt --check` and `snakemake --lint` are clean. Cactus and compleasm
 have only been dry-run (the sandbox has no Apptainer or BUSCO library);
@@ -459,7 +420,6 @@ have only been dry-run (the sandbox has no Apptainer or BUSCO library);
 | MAFFT / trimAl | 7.526 / 1.5.1 | |
 | Degenotate | 1.3 | Latest (Feb 2024). Adding it moved the tree env's openjdk from 11 to 27 (used only by sepp, which compleasm calls for automatic lineage placement, not with a fixed lineage); no other tool changed. |
 | samtools / bcftools / htslib | 1.25 | |
-| mosdepth | 0.3.14 | Latest (Dec 2026); own env (`depth.yaml`), per-sample depth for the callable mask |
 | Python / numpy / pandas | 3.15 / 2.5.5 / 3.1.2 | Script envs |
 | R / tidyverse | 4.5.3 / 2.0.0 | R 4.6 blocked: tidyverse 2.0.0 has only r45 builds |
 
